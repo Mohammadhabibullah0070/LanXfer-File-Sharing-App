@@ -1,0 +1,223 @@
+export global Theme {
+    in-out property <bool> dark: true;
+
+    out property <color> bg: dark ? #0b0e14 : #f5f7fb;
+    out property <color> sidebar: dark ? #0f131c : #eef1f7;
+    out property <color> card: dark ? #151b27 : #ffffff;
+    out property <color> card-alt: dark ? #1b2333 : #f8fafc;
+    out property <color> border: dark ? #242d40 : #dce3ee;
+    out property <color> border-subtle: dark ? #1c2434 : #e6ecf5;
+
+    out property <color> fg: dark ? #edf1f8 : #111827;
+    out property <color> fg-muted: dark ? #8d9ab2 : #5b667a;
+    out property <color> fg-dim: dark ? #637089 : #8390a3;
+
+    out property <color> accent: dark ? #5b82ff : #3b6cf5;
+    out property <color> accent-hover: dark ? #7093ff : #2d5ce0;
+    out property <color> accent-cyan: #38bdf8;
+    out property <color> accent-soft: dark ? #1a2644 : #e7eeff;
+
+    out property <color> success: #22c55e;
+    out property <color> success-soft: dark ? #12291c : #e7f8ee;
+    out property <color> warning: #f59e0b;
+    out property <color> warning-soft: dark ? #2b2110 : #fef5e7;
+    out property <color> danger: #ef4444;
+    out property <color> danger-hover: #dc2626;
+    out property <color> danger-soft: dark ? #2e1619 : #fdecec;
+}
+
+export component NavItem inherits Rectangle {
+    in property <string> icon: "•";
+    in property <string> label: "";
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 40px;
+    border-radius: 10px;
+    background: root.active ? Theme.accent-soft : (ta.has-hover ? Theme.card-alt : transparent);
+    animate background { duration: 120ms; }
+
+    // Active left accent pill
+    Rectangle {
+        x: 0px;
+        y: 10px;
+        width: 3px;
+        height: 20px;
+        border-radius: 2px;
+        background: root.active ? Theme.accent : transparent;
+        animate background { duration: 120ms; }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 11px;
+        alignment: start;
+
+        Text {
+            text: root.icon;
+            color: root.active ? Theme.accent : Theme.fg-muted;
+            font-size: 14px;
+            vertical-alignment: center;
+            width: 18px;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.label;
+            color: root.active ? Theme.fg : Theme.fg-muted;
+            font-size: 13px;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ActionButton inherits Rectangle {
+    in property <string> label: "";
+    in property <string> icon: "";
+    in property <string> variant: "secondary"; // "primary" | "secondary" | "danger"
+    in property <bool> full-width: false;
+    callback clicked();
+
+    height: 38px;
+    min-width: root.full-width ? 160px : 96px;
+    horizontal-stretch: root.full-width ? 1 : 0;
+    border-radius: 9px;
+    border-width: root.variant == "secondary" ? 1px : 0px;
+    border-color: ta.has-hover ? Theme.accent : Theme.border;
+    background: root.variant == "primary"
+        ? (ta.pressed ? Theme.accent-hover : (ta.has-hover ? Theme.accent-hover : Theme.accent))
+        : root.variant == "danger"
+        ? (ta.has-hover ? Theme.danger-hover : Theme.danger)
+        : (ta.has-hover ? Theme.card-alt : Theme.card);
+    animate background { duration: 110ms; }
+    animate border-color { duration: 110ms; }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 7px;
+        alignment: center;
+
+        if root.icon != "": Text {
+            text: root.icon;
+            color: root.variant == "secondary" ? Theme.fg : #ffffff;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.label;
+            color: root.variant == "secondary" ? Theme.fg : #ffffff;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component StatusPill inherits Rectangle {
+    in property <string> text: "Ready";
+    in property <color> dot-color: Theme.success;
+    in property <color> pill-bg: Theme.success-soft;
+
+    height: 28px;
+    border-radius: 14px;
+    background: root.pill-bg;
+    border-width: 1px;
+    border-color: root.dot-color.with-alpha(0.35);
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 12px;
+        spacing: 7px;
+        alignment: center;
+
+        Rectangle {
+            width: 7px;
+            height: 7px;
+            border-radius: 4px;
+            background: root.dot-color;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: root.text;
+            color: root.dot-color;
+            font-size: 11px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component Card inherits Rectangle {
+    background: Theme.card;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: Theme.border;
+}
+
+export component StatTile inherits Rectangle {
+    in property <string> label: "";
+    in property <string> value: "—";
+    in property <color> value-color: Theme.fg;
+
+    height: 74px;
+    horizontal-stretch: 1;
+    border-radius: 12px;
+    background: Theme.card-alt;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 4px;
+
+        Text {
+            text: root.label;
+            color: Theme.fg-dim;
+            font-size: 11px;
+            font-weight: 600;
+        }
+        Text {
+            text: root.value;
+            color: root.value-color;
+            font-size: 16px;
+            font-weight: 700;
+            overflow: elide;
+        }
+    }
+}
+
+export component ModernProgressBar inherits Rectangle {
+    in property <float> progress: 0.0;
+
+    height: 10px;
+    border-radius: 5px;
+    background: Theme.card-alt;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+    clip: true;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        height: parent.height;
+        width: parent.width * Math.clamp(root.progress, 0.0, 1.0);
+        border-radius: 5px;
+        background: @linear-gradient(90deg, Theme.accent 0%, Theme.accent-cyan 100%);
+        animate width { duration: 140ms; easing: ease-out; }
+    }
+}

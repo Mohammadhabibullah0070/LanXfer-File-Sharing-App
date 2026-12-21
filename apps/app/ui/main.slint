@@ -1,21 +1,21 @@
+import { AboutSlint, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
 import {
-    AboutSlint,
-    Button,
-    ComboBox,
-    LineEdit,
-    ProgressIndicator,
-    ScrollView,
-    VerticalBox,
-    HorizontalBox,
-} from "std-widgets.slint";
+    ActionButton,
+    Card,
+    ModernProgressBar,
+    NavItem,
+    StatTile,
+    StatusPill,
+    Theme,
+} from "components.slint";
 
 export component MainWindow inherits Window {
     title: "LAN File Transfer";
-    min-width: 960px;
-    min-height: 620px;
-    preferred-width: 1080px;
-    preferred-height: 680px;
-    background: root.dark-mode ? #12151c : #f4f6fa;
+    min-width: 980px;
+    min-height: 640px;
+    preferred-width: 1120px;
+    preferred-height: 700px;
+    background: Theme.bg;
 
     in-out property <int> active-tab: 0;
     in-out property <bool> dark-mode: true;
@@ -31,12 +31,12 @@ export component MainWindow inherits Window {
     // Discovery / Pairing
     in property <string> discovered-peers: "No scan run yet. Click 'Scan LAN' to discover nearby devices.";
     in property <string> discovery-hint: "";
-    in property <string> qr-payload: "Click 'Generate QR Pairing Offer' to create a 2-minute pairing token.";
+    in property <string> qr-payload: "Click 'Generate Pairing Offer' to create a 2-minute encrypted token.";
 
     // Send files
     in-out property <string> target-addr: "";
     in-out property <string> target-fingerprint: "";
-    in property <string> selected-summary: "No files or folders selected.";
+    in property <string> selected-summary: "No files or folders selected yet.";
     in property <string> status-text: "Ready";
 
     // Transfer activity (throttled 4-10 Hz from engine)
@@ -52,7 +52,7 @@ export component MainWindow inherits Window {
     in property <string> history-text: "No transfers recorded yet.";
     in property <string> trusted-text: "No trusted devices paired yet.";
 
-    // Callbacks
+    // Callbacks (unchanged contract with Rust backend)
     callback scan-clicked();
     callback generate-qr-clicked();
     callback pick-files-clicked();
@@ -69,322 +69,604 @@ export component MainWindow inherits Window {
     callback pick-dest-clicked();
     callback toggle-theme-clicked();
 
-    property <color> fg: root.dark-mode ? #e8ecf4 : #171c26;
-    property <color> fg-muted: root.dark-mode ? #9aa5ba : #556070;
-    property <color> card-bg: root.dark-mode ? #1b202b : #ffffff;
-    property <color> sidebar-bg: root.dark-mode ? #0e1117 : #e9edf4;
-    property <color> border-col: root.dark-mode ? #2a3140 : #d4dbe6;
-    property <color> accent: #3b82f6;
-
-    HorizontalBox {
+    HorizontalLayout {
         padding: 0px;
         spacing: 0px;
 
-        // Sidebar navigation
+        // ─── Modern Sidebar ───────────────────────────────────────────────
         Rectangle {
-            width: 210px;
-            background: root.sidebar-bg;
-            border-width: 0px;
+            width: 236px;
+            background: Theme.sidebar;
 
-            VerticalBox {
-                padding: 14px;
+            // Right hairline divider
+            Rectangle {
+                x: parent.width - 1px;
+                y: 0px;
+                width: 1px;
+                height: parent.height;
+                background: Theme.border-subtle;
+            }
+
+            VerticalLayout {
+                padding: 18px;
                 spacing: 6px;
 
+                // Brand mark
+                HorizontalLayout {
+                    spacing: 11px;
+                    padding-bottom: 14px;
+                    alignment: start;
+
+                    Rectangle {
+                        width: 38px;
+                        height: 38px;
+                        border-radius: 11px;
+                        background: @linear-gradient(135deg, Theme.accent 0%, Theme.accent-cyan 100%);
+                        Text {
+                            text: "⇄";
+                            color: #ffffff;
+                            font-size: 19px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 1px;
+                        alignment: center;
+                        Text {
+                            text: "LanXfer";
+                            color: Theme.fg;
+                            font-size: 18px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: "Direct • TLS 1.3";
+                            color: Theme.fg-dim;
+                            font-size: 11px;
+                            font-weight: 500;
+                        }
+                    }
+                }
+
                 Text {
-                    text: "LanXfer";
-                    color: root.fg;
-                    font-size: 20px;
+                    text: "TRANSFER";
+                    color: Theme.fg-dim;
+                    font-size: 10px;
                     font-weight: 700;
+                    letter-spacing: 1.0px;
                 }
-                Text {
-                    text: "Direct • TLS 1.3 • LAN";
-                    color: root.fg-muted;
-                    font-size: 11px;
-                }
+
+                NavItem { icon: "◎"; label: "Nearby Devices"; active: root.active-tab == 0; clicked => { root.active-tab = 0; } }
+                NavItem { icon: "↑"; label: "Send Files"; active: root.active-tab == 1; clicked => { root.active-tab = 1; } }
+                NavItem { icon: "↓"; label: "Incoming"; active: root.active-tab == 2; clicked => { root.active-tab = 2; } }
+                NavItem { icon: "⚡"; label: "Activity"; active: root.active-tab == 3; clicked => { root.active-tab = 3; } }
 
                 Rectangle { height: 10px; }
 
-                Button { text: "Nearby Devices"; primary: root.active-tab == 0; clicked => { root.active-tab = 0; } }
-                Button { text: "Send Files"; primary: root.active-tab == 1; clicked => { root.active-tab = 1; } }
-                Button { text: "Incoming"; primary: root.active-tab == 2; clicked => { root.active-tab = 2; } }
-                Button { text: "Activity"; primary: root.active-tab == 3; clicked => { root.active-tab = 3; } }
-                Button { text: "History"; primary: root.active-tab == 4; clicked => { root.active-tab = 4; root.refresh-history-clicked(); } }
-                Button { text: "Settings"; primary: root.active-tab == 5; clicked => { root.active-tab = 5; root.refresh-trusted-clicked(); } }
+                Text {
+                    text: "SYSTEM";
+                    color: Theme.fg-dim;
+                    font-size: 10px;
+                    font-weight: 700;
+                    letter-spacing: 1.0px;
+                }
+
+                NavItem { icon: "↺"; label: "History"; active: root.active-tab == 4; clicked => { root.active-tab = 4; root.refresh-history-clicked(); } }
+                NavItem { icon: "⚙"; label: "Settings"; active: root.active-tab == 5; clicked => { root.active-tab = 5; root.refresh-trusted-clicked(); } }
 
                 Rectangle { vertical-stretch: 1; }
 
-                Button {
-                    text: root.dark-mode ? "Light Theme" : "Dark Theme";
+                // Compact device footer card
+                Rectangle {
+                    border-radius: 11px;
+                    background: Theme.card;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 7px;
+                            alignment: start;
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                background: Theme.success;
+                                y: (parent.height - self.height) / 2;
+                            }
+                            Text {
+                                text: root.device-name;
+                                color: Theme.fg;
+                                font-size: 12px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                        }
+                        Text {
+                            text: root.listen-addr;
+                            color: Theme.fg-dim;
+                            font-size: 10px;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                Rectangle { height: 4px; }
+
+                ActionButton {
+                    label: Theme.dark ? "Switch to Light" : "Switch to Dark";
+                    icon: Theme.dark ? "☀" : "☾";
+                    full-width: true;
                     clicked => {
-                        root.dark-mode = !root.dark-mode;
+                        Theme.dark = !Theme.dark;
+                        root.dark-mode = Theme.dark;
                         root.toggle-theme-clicked();
                     }
                 }
+
                 Text {
-                    text: "v" + root.app-version;
-                    color: root.fg-muted;
-                    font-size: 11px;
+                    text: "LanXfer v" + root.app-version + " • QUIC + BLAKE3";
+                    color: Theme.fg-dim;
+                    font-size: 10px;
                     horizontal-alignment: center;
                 }
             }
         }
 
-        // Main content area
+        // ─── Main Workspace Canvas ────────────────────────────────────────
         Rectangle {
             horizontal-stretch: 1;
-            background: root.dark-mode ? #12151c : #f4f6fa;
+            background: Theme.bg;
 
-            VerticalBox {
-                padding: 20px;
-                spacing: 14px;
+            VerticalLayout {
+                padding: 28px;
+                spacing: 20px;
 
-                // Header bar
-                HorizontalBox {
+                // Top Header Bar
+                HorizontalLayout {
                     alignment: space-between;
-                    Text {
-                        text: root.active-tab == 0 ? "Nearby Devices"
-                            : root.active-tab == 1 ? "Send Files"
-                            : root.active-tab == 2 ? "Incoming Transfers"
-                            : root.active-tab == 3 ? "Transfer Activity"
-                            : root.active-tab == 4 ? "Transfer History"
-                            : "Settings";
-                        color: root.fg;
-                        font-size: 22px;
-                        font-weight: 700;
+                    spacing: 12px;
+
+                    VerticalLayout {
+                        spacing: 3px;
+                        Text {
+                            text: root.active-tab == 0 ? "Nearby Devices"
+                                : root.active-tab == 1 ? "Send Files"
+                                : root.active-tab == 2 ? "Incoming Transfers"
+                                : root.active-tab == 3 ? "Transfer Activity"
+                                : root.active-tab == 4 ? "Transfer History"
+                                : "Settings";
+                            color: Theme.fg;
+                            font-size: 26px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: root.active-tab == 0 ? "Discover devices on your local network with zero internet or cloud."
+                                : root.active-tab == 1 ? "Encrypted peer-to-peer streaming with BLAKE3 integrity verification."
+                                : root.active-tab == 2 ? "Review and explicitly approve incoming transfer requests."
+                                : root.active-tab == 3 ? "Live throughput, progress, and cooperative transfer controls."
+                                : root.active-tab == 4 ? "Verified history persisted locally in SQLite."
+                                : "Storage, security, conflict handling, and appearance.";
+                            color: Theme.fg-muted;
+                            font-size: 13px;
+                        }
                     }
-                    Text {
+
+                    StatusPill {
                         text: root.status-text;
-                        color: root.fg-muted;
-                        font-size: 12px;
-                        vertical-alignment: center;
+                        dot-color: Theme.success;
+                        pill-bg: Theme.success-soft;
                     }
                 }
 
-                // 0: Nearby Devices
-                if root.active-tab == 0: VerticalBox {
-                    spacing: 12px;
+                // ─── Tab 0: Nearby Devices ────────────────────────────────
+                if root.active-tab == 0: VerticalLayout {
+                    spacing: 16px;
                     vertical-stretch: 1;
 
-                    HorizontalBox {
-                        spacing: 8px;
-                        Button { text: "Scan LAN (mDNS)"; primary: true; clicked => { root.scan-clicked(); } }
-                        Button { text: "Generate QR Pairing Offer"; clicked => { root.generate-qr-clicked(); } }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        ActionButton {
+                            variant: "primary";
+                            icon: "◎";
+                            label: "Scan LAN (mDNS)";
+                            clicked => { root.scan-clicked(); }
+                        }
+                        ActionButton {
+                            icon: "⊞";
+                            label: "Generate Pairing Offer";
+                            clicked => { root.generate-qr-clicked(); }
+                        }
                     }
 
-                    Rectangle {
-                        background: root.card-bg;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: root.border-col;
+                    Card {
                         vertical-stretch: 1;
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 12px;
 
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text {
+                                    text: "Discovered Devices";
+                                    color: Theme.fg;
+                                    font-size: 15px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: "_lanxfer._udp.local.";
+                                    color: Theme.fg-dim;
+                                    font-size: 11px;
+                                }
+                            }
+
+                            Rectangle {
+                                vertical-stretch: 1;
+                                border-radius: 10px;
+                                background: Theme.card-alt;
+                                border-width: 1px;
+                                border-color: Theme.border-subtle;
+
+                                ScrollView {
+                                    VerticalLayout {
+                                        padding: 16px;
+                                        spacing: 10px;
+                                        Text {
+                                            text: root.discovered-peers;
+                                            color: Theme.fg;
+                                            font-size: 13px;
+                                            wrap: word-wrap;
+                                        }
+                                        if root.discovery-hint != "": Rectangle {
+                                            border-radius: 8px;
+                                            background: Theme.warning-soft;
+                                            border-width: 1px;
+                                            border-color: Theme.warning.with-alpha(0.35);
+                                            HorizontalLayout {
+                                                padding: 12px;
+                                                Text {
+                                                    text: "⚠  " + root.discovery-hint;
+                                                    color: Theme.warning;
+                                                    font-size: 12px;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Card {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text {
+                                    text: "QR Pairing Invitation";
+                                    color: Theme.fg;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                }
+                                StatusPill {
+                                    text: "120s TTL";
+                                    dot-color: Theme.accent;
+                                    pill-bg: Theme.accent-soft;
+                                }
+                            }
+                            Rectangle {
+                                border-radius: 9px;
+                                background: Theme.card-alt;
+                                border-width: 1px;
+                                border-color: Theme.border-subtle;
+                                VerticalLayout {
+                                    padding: 12px;
+                                    Text {
+                                        text: root.qr-payload;
+                                        color: Theme.fg-muted;
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ─── Tab 1: Send Files ────────────────────────────────────
+                if root.active-tab == 1: VerticalLayout {
+                    spacing: 16px;
+                    vertical-stretch: 1;
+
+                    Card {
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 14px;
+
+                            Text {
+                                text: "1. Select files or folders";
+                                color: Theme.fg;
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+
+                            // Modern dropzone-style picker surface
+                            Rectangle {
+                                min-height: 128px;
+                                border-radius: 12px;
+                                background: Theme.card-alt;
+                                border-width: 1.5px;
+                                border-color: Theme.accent.with-alpha(0.45);
+
+                                VerticalLayout {
+                                    padding: 18px;
+                                    spacing: 10px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: root.selected-summary;
+                                        color: Theme.fg;
+                                        font-size: 14px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        alignment: center;
+                                        ActionButton { icon: "📄"; label: "Pick Files"; clicked => { root.pick-files-clicked(); } }
+                                        ActionButton { icon: "📁"; label: "Pick Folder"; clicked => { root.pick-folder-clicked(); } }
+                                        ActionButton { label: "Clear"; clicked => { root.clear-selection-clicked(); } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Card {
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 14px;
+
+                            Text {
+                                text: "2. Recipient connection";
+                                color: Theme.fg;
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Text {
+                                    text: "IP : Port";
+                                    color: Theme.fg-muted;
+                                    font-size: 13px;
+                                    font-weight: 500;
+                                    width: 130px;
+                                    vertical-alignment: center;
+                                }
+                                LineEdit {
+                                    text <=> root.target-addr;
+                                    placeholder-text: "e.g. 192.168.1.25:48123";
+                                    horizontal-stretch: 1;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Text {
+                                    text: "Fingerprint (opt.)";
+                                    color: Theme.fg-muted;
+                                    font-size: 13px;
+                                    font-weight: 500;
+                                    width: 130px;
+                                    vertical-alignment: center;
+                                }
+                                LineEdit {
+                                    text <=> root.target-fingerprint;
+                                    placeholder-text: "64-char BLAKE3 hex (pins TLS 1.3 cert)";
+                                    horizontal-stretch: 1;
+                                }
+                            }
+
+                            Rectangle { height: 4px; }
+
+                            HorizontalLayout {
+                                alignment: start;
+                                ActionButton {
+                                    variant: "primary";
+                                    icon: "↑";
+                                    label: "Send Encrypted via QUIC + TLS 1.3";
+                                    clicked => { root.send-clicked(); }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+                }
+
+                // ─── Tab 2: Incoming Transfers ────────────────────────────
+                if root.active-tab == 2: VerticalLayout {
+                    spacing: 16px;
+                    vertical-stretch: 1;
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        StatTile { label: "LISTENING ON"; value: root.listen-addr; value-color: Theme.accent; }
+                        StatTile { label: "DEVICE NAME"; value: root.device-name; }
+                        StatTile { label: "ENCRYPTION"; value: "TLS 1.3 Pinned"; value-color: Theme.success; }
+                    }
+
+                    if root.pending-incoming: Rectangle {
+                        border-radius: 14px;
+                        background: Theme.accent-soft;
+                        border-width: 1.5px;
+                        border-color: Theme.accent;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 12px;
+                            Text {
+                                text: "Incoming Transfer Approval Required";
+                                color: Theme.fg;
+                                font-size: 17px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: root.pending-incoming-summary;
+                                color: Theme.fg;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+                                ActionButton { variant: "primary"; icon: "✓"; label: "Accept Transfer"; clicked => { root.accept-incoming-clicked(); } }
+                                ActionButton { variant: "danger"; icon: "✕"; label: "Decline"; clicked => { root.decline-incoming-clicked(); } }
+                            }
+                        }
+                    }
+
+                    Card {
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 10px;
+
+                            Text { text: "Receiver Details"; color: Theme.fg; font-size: 15px; font-weight: 600; }
+                            Text { text: root.incoming-status; color: Theme.accent; font-size: 13px; wrap: word-wrap; }
+                            Text { text: "Saving to:  " + root.dest-dir; color: Theme.fg-muted; font-size: 12px; wrap: word-wrap; }
+                            Rectangle {
+                                border-radius: 9px;
+                                background: Theme.card-alt;
+                                border-width: 1px;
+                                border-color: Theme.border-subtle;
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 4px;
+                                    Text { text: "IDENTITY FINGERPRINT (BLAKE3)"; color: Theme.fg-dim; font-size: 10px; font-weight: 700; }
+                                    Text { text: root.device-fingerprint; color: Theme.fg-muted; font-size: 11px; wrap: word-wrap; }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+                }
+
+                // ─── Tab 3: Transfer Activity ─────────────────────────────
+                if root.active-tab == 3: VerticalLayout {
+                    spacing: 16px;
+                    vertical-stretch: 1;
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        StatTile { label: "STATUS"; value: root.activity-state; value-color: Theme.accent; }
+                        StatTile { label: "PROGRESS"; value: Math.round(root.progress-ratio * 100) + "%"; value-color: Theme.success; }
+                        StatTile { label: "CURRENT FILE"; value: root.activity-file; }
+                    }
+
+                    Card {
+                        VerticalLayout {
+                            padding: 22px;
+                            spacing: 16px;
+
+                            Text {
+                                text: "Live Transfer Progress";
+                                color: Theme.fg;
+                                font-size: 15px;
+                                font-weight: 600;
+                            }
+
+                            ModernProgressBar {
+                                progress: root.progress-ratio;
+                            }
+
+                            Text {
+                                text: root.activity-detail;
+                                color: Theme.fg-muted;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+                                ActionButton { icon: "❚❚"; label: "Pause"; clicked => { root.pause-clicked(); } }
+                                ActionButton { variant: "primary"; icon: "▶"; label: "Resume"; clicked => { root.resume-clicked(); } }
+                                ActionButton { variant: "danger"; icon: "✕"; label: "Cancel"; clicked => { root.cancel-clicked(); } }
+                            }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+                }
+
+                // ─── Tab 4: Transfer History ──────────────────────────────
+                if root.active-tab == 4: VerticalLayout {
+                    spacing: 16px;
+                    vertical-stretch: 1;
+
+                    HorizontalLayout {
+                        alignment: start;
+                        ActionButton { icon: "↺"; label: "Refresh History"; clicked => { root.refresh-history-clicked(); } }
+                    }
+
+                    Card {
+                        vertical-stretch: 1;
                         ScrollView {
-                            VerticalBox {
-                                padding: 14px;
-                                spacing: 8px;
-                                Text { text: "Discovered Devices (_lanxfer._udp.local.)"; color: root.fg; font-weight: 600; }
-                                Text { text: root.discovered-peers; color: root.fg-muted; wrap: word-wrap; }
-                                if root.discovery-hint != "": Text {
-                                    text: root.discovery-hint;
-                                    color: #f59e0b;
+                            VerticalLayout {
+                                padding: 18px;
+                                Text {
+                                    text: root.history-text;
+                                    color: Theme.fg;
                                     font-size: 12px;
                                     wrap: word-wrap;
                                 }
                             }
                         }
                     }
-
-                    Rectangle {
-                        background: root.card-bg;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: root.border-col;
-
-                        VerticalBox {
-                            padding: 14px;
-                            spacing: 6px;
-                            Text { text: "Pairing Invitation Payload (120s TTL)"; color: root.fg; font-weight: 600; }
-                            Text { text: root.qr-payload; color: root.fg-muted; font-size: 11px; wrap: word-wrap; }
-                        }
-                    }
                 }
 
-                // 1: Send Files
-                if root.active-tab == 1: VerticalBox {
-                    spacing: 12px;
-                    vertical-stretch: 1;
-
-                    Rectangle {
-                        background: root.card-bg;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: root.border-col;
-
-                        VerticalBox {
-                            padding: 14px;
-                            spacing: 10px;
-                            Text { text: "1. Choose files or folders"; color: root.fg; font-weight: 600; }
-                            HorizontalBox {
-                                spacing: 8px;
-                                Button { text: "Pick Files"; clicked => { root.pick-files-clicked(); } }
-                                Button { text: "Pick Folder"; clicked => { root.pick-folder-clicked(); } }
-                                Button { text: "Clear"; clicked => { root.clear-selection-clicked(); } }
-                            }
-                            Text { text: root.selected-summary; color: root.fg-muted; wrap: word-wrap; }
-                        }
-                    }
-
-                    Rectangle {
-                        background: root.card-bg;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: root.border-col;
-
-                        VerticalBox {
-                            padding: 14px;
-                            spacing: 10px;
-                            Text { text: "2. Recipient endpoint"; color: root.fg; font-weight: 600; }
-                            HorizontalBox {
-                                spacing: 8px;
-                                Text { text: "IP:port"; color: root.fg-muted; width: 120px; vertical-alignment: center; }
-                                LineEdit { text <=> root.target-addr; placeholder-text: "e.g. 192.168.1.25:48123"; horizontal-stretch: 1; }
-                            }
-                            HorizontalBox {
-                                spacing: 8px;
-                                Text { text: "Fingerprint (opt.)"; color: root.fg-muted; width: 120px; vertical-alignment: center; }
-                                LineEdit { text <=> root.target-fingerprint; placeholder-text: "64-char BLAKE3 hex (pins TLS 1.3 cert)"; horizontal-stretch: 1; }
-                            }
-                            HorizontalBox {
-                                alignment: start;
-                                Button { text: "Send Encrypted (QUIC TLS 1.3)"; primary: true; clicked => { root.send-clicked(); } }
-                            }
-                        }
-                    }
-                    Rectangle { vertical-stretch: 1; }
-                }
-
-                // 2: Incoming Transfers
-                if root.active-tab == 2: VerticalBox {
-                    spacing: 12px;
-                    vertical-stretch: 1;
-
-                    Rectangle {
-                        background: root.card-bg;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: root.border-col;
-
-                        VerticalBox {
-                            padding: 16px;
-                            spacing: 8px;
-                            Text { text: "Receiver Endpoint"; color: root.fg; font-weight: 600; font-size: 15px; }
-                            Text { text: "Listening on: " + root.listen-addr; color: root.fg; }
-                            Text { text: "Device Name: " + root.device-name; color: root.fg-muted; }
-                            Text { text: "Saving to: " + root.dest-dir; color: root.fg-muted; wrap: word-wrap; }
-                            Text { text: "Identity Fingerprint (BLAKE3):\n" + root.device-fingerprint; color: root.fg-muted; font-size: 11px; wrap: word-wrap; }
-                            Text { text: root.incoming-status; color: root.accent; wrap: word-wrap; }
-                        }
-                    }
-
-                    if root.pending-incoming: Rectangle {
-                        background: root.card-bg;
-                        border-radius: 8px;
-                        border-width: 2px;
-                        border-color: root.accent;
-
-                        VerticalBox {
-                            padding: 16px;
-                            spacing: 10px;
-                            Text { text: "Incoming Transfer Approval Required"; color: root.fg; font-size: 16px; font-weight: 700; }
-                            Text { text: root.pending-incoming-summary; color: root.fg-muted; wrap: word-wrap; }
-                            HorizontalBox {
-                                spacing: 10px;
-                                Button { text: "Accept Transfer"; primary: true; clicked => { root.accept-incoming-clicked(); } }
-                                Button { text: "Decline"; clicked => { root.decline-incoming-clicked(); } }
-                            }
-                        }
-                    }
-                    Rectangle { vertical-stretch: 1; }
-                }
-
-                // 3: Transfer Activity
-                if root.active-tab == 3: VerticalBox {
-                    spacing: 12px;
-                    vertical-stretch: 1;
-
-                    Rectangle {
-                        background: root.card-bg;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: root.border-col;
-
-                        VerticalBox {
-                            padding: 16px;
-                            spacing: 10px;
-                            Text { text: "State: " + root.activity-state; color: root.fg; font-size: 16px; font-weight: 600; }
-                            Text { text: "Current file: " + root.activity-file; color: root.fg-muted; wrap: word-wrap; }
-                            ProgressIndicator { progress: root.progress-ratio; }
-                            Text { text: root.activity-detail; color: root.fg-muted; wrap: word-wrap; }
-                            HorizontalBox {
-                                spacing: 8px;
-                                Button { text: "Pause"; clicked => { root.pause-clicked(); } }
-                                Button { text: "Resume"; clicked => { root.resume-clicked(); } }
-                                Button { text: "Cancel"; clicked => { root.cancel-clicked(); } }
-                            }
-                        }
-                    }
-                    Rectangle { vertical-stretch: 1; }
-                }
-
-                // 4: Transfer History
-                if root.active-tab == 4: VerticalBox {
-                    spacing: 12px;
-                    vertical-stretch: 1;
-
-                    HorizontalBox {
-                        Button { text: "Refresh History"; clicked => { root.refresh-history-clicked(); } }
-                    }
-                    Rectangle {
-                        background: root.card-bg;
-                        border-radius: 8px;
-                        border-width: 1px;
-                        border-color: root.border-col;
-                        vertical-stretch: 1;
-
-                        ScrollView {
-                            VerticalBox {
-                                padding: 14px;
-                                Text { text: root.history-text; color: root.fg-muted; wrap: word-wrap; font-size: 12px; }
-                            }
-                        }
-                    }
-                }
-
-                // 5: Settings
+                // ─── Tab 5: Settings ──────────────────────────────────────
                 if root.active-tab == 5: ScrollView {
                     vertical-stretch: 1;
-                    VerticalBox {
-                        spacing: 12px;
+                    VerticalLayout {
+                        spacing: 16px;
 
-                        Rectangle {
-                            background: root.card-bg;
-                            border-radius: 8px;
-                            border-width: 1px;
-                            border-color: root.border-col;
-
-                            VerticalBox {
-                                padding: 14px;
-                                spacing: 8px;
-                                Text { text: "General"; color: root.fg; font-weight: 600; }
-                                Text { text: "Device Name: " + root.device-name; color: root.fg-muted; }
-                                HorizontalBox {
-                                    spacing: 8px;
-                                    Text { text: "Receive Folder: " + root.dest-dir; color: root.fg-muted; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: center; }
-                                    Button { text: "Change..."; clicked => { root.pick-dest-clicked(); } }
+                        Card {
+                            VerticalLayout {
+                                padding: 20px;
+                                spacing: 12px;
+                                Text { text: "General & Storage"; color: Theme.fg; font-size: 15px; font-weight: 600; }
+                                Text { text: "Device Name:  " + root.device-name; color: Theme.fg-muted; font-size: 13px; }
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    Text {
+                                        text: "Receive Folder:  " + root.dest-dir;
+                                        color: Theme.fg-muted;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                        horizontal-stretch: 1;
+                                        vertical-alignment: center;
+                                    }
+                                    ActionButton { icon: "📁"; label: "Change Folder"; clicked => { root.pick-dest-clicked(); } }
                                 }
-                                HorizontalBox {
-                                    spacing: 8px;
-                                    Text { text: "Conflict Policy:"; color: root.fg-muted; vertical-alignment: center; }
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    Text {
+                                        text: "Conflict Policy";
+                                        color: Theme.fg-muted;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                    }
                                     ComboBox {
                                         model: ["Ask (reject conflicts)", "Keep Both", "Skip Existing", "Replace Existing"];
                                         current-index <=> root.conflict-index;
@@ -393,26 +675,32 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        Rectangle {
-                            background: root.card-bg;
-                            border-radius: 8px;
-                            border-width: 1px;
-                            border-color: root.border-col;
-
-                            VerticalBox {
-                                padding: 14px;
-                                spacing: 8px;
-                                HorizontalBox {
+                        Card {
+                            VerticalLayout {
+                                padding: 20px;
+                                spacing: 12px;
+                                HorizontalLayout {
                                     alignment: space-between;
-                                    Text { text: "Trusted Devices"; color: root.fg; font-weight: 600; vertical-alignment: center; }
-                                    Button { text: "Refresh"; clicked => { root.refresh-trusted-clicked(); } }
+                                    Text { text: "Trusted Devices"; color: Theme.fg; font-size: 15px; font-weight: 600; vertical-alignment: center; }
+                                    ActionButton { icon: "↺"; label: "Refresh"; clicked => { root.refresh-trusted-clicked(); } }
                                 }
-                                Text { text: root.trusted-text; color: root.fg-muted; wrap: word-wrap; font-size: 12px; }
+                                Text { text: root.trusted-text; color: Theme.fg-muted; font-size: 12px; wrap: word-wrap; }
                             }
                         }
 
-                        AboutSlint {
-                            max-height: 48px;
+                        Card {
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 8px;
+                                Text { text: "About LanXfer"; color: Theme.fg; font-size: 15px; font-weight: 600; }
+                                Text {
+                                    text: "Private key stored in Windows Credential Manager (DPAPI). Zero cloud, zero telemetry.";
+                                    color: Theme.fg-muted;
+                                    font-size: 12px;
+                                    wrap: word-wrap;
+                                }
+                                AboutSlint { max-height: 44px; }
+                            }
                         }
                     }
                 }
