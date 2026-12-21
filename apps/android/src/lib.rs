@@ -1038,6 +1038,7 @@ fn android_main(app: slint::android::AndroidApp) {
 
     // Real Pause / Resume / Cancel controls
     {
+        let weak = ui.as_weak();
         let ctrls = Arc::clone(&controls_map);
         let toast = show_toast.clone();
         ui.on_transfer_action(move |id, action| {
@@ -1047,14 +1048,61 @@ fn android_main(app: slint::android::AndroidApp) {
                 match action.as_str() {
                     "pause" => {
                         ctrl.pause();
+                        if let Some(ui) = weak.upgrade() {
+                            let model = ui.get_transfers();
+                            for i in 0..model.row_count() {
+                                if let Some(mut row) = model.row_data(i)
+                                    && row.id == id
+                                {
+                                    row.state = "paused".into();
+                                    row.state_label = "Paused".into();
+                                    row.state_icon = "pause".into();
+                                    row.speed_label = "Paused".into();
+                                    row.eta_label = "—".into();
+                                    model.set_row_data(i, row);
+                                    break;
+                                }
+                            }
+                        }
                         toast("Paused transfer".into());
                     }
                     "resume" => {
                         ctrl.resume();
+                        if let Some(ui) = weak.upgrade() {
+                            let model = ui.get_transfers();
+                            for i in 0..model.row_count() {
+                                if let Some(mut row) = model.row_data(i)
+                                    && row.id == id
+                                {
+                                    row.state = "transferring".into();
+                                    row.state_label = "Transferring".into();
+                                    row.state_icon = "send".into();
+                                    row.speed_label = "Resuming…".into();
+                                    model.set_row_data(i, row);
+                                    break;
+                                }
+                            }
+                        }
                         toast("Resumed transfer".into());
                     }
                     "cancel" => {
                         ctrl.cancel();
+                        if let Some(ui) = weak.upgrade() {
+                            let model = ui.get_transfers();
+                            for i in 0..model.row_count() {
+                                if let Some(mut row) = model.row_data(i)
+                                    && row.id == id
+                                {
+                                    row.state = "cancelled".into();
+                                    row.state_label = "Cancelled".into();
+                                    row.state_icon = "close".into();
+                                    row.speed_label = "Cancelled".into();
+                                    row.eta_label = "—".into();
+                                    model.set_row_data(i, row);
+                                    break;
+                                }
+                            }
+                        }
                         toast("Cancelled transfer".into());
                     }
                     _ => {}
