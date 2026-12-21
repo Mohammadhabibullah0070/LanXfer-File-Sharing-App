@@ -10,10 +10,13 @@ use tokio::sync::mpsc;
 use transfer_core::config::{ConflictPolicy, EngineConfig};
 use transfer_core::discovery::{self, DiscoveredPeer};
 use transfer_core::identity::parse_fingerprint_hex;
-use transfer_core::pairing::{DEFAULT_PAIR_TTL_SECS, QrPairingOffer};
+use transfer_core::pairing::{
+    DEFAULT_PAIR_TTL_SECS, PairingToken, QrPairingOffer, handle_pair_after_request,
+};
 use transfer_core::progress::{ProgressSnapshot, TransferControl, TransferState};
+use transfer_core::protocol::{ControlMessage, read_frame_with_limit, write_frame};
 use transfer_core::store::TransferStore;
-use transfer_core::transfer::{recv_batch_quic, send_batch_quic};
+use transfer_core::transfer::{recv_batch_after_offer, send_batch_quic};
 use transfer_core::transport::{bind_client, bind_server};
 
 slint::include_modules!();
@@ -238,6 +241,9 @@ fn main() -> Result<()> {
     let listen_port_state: Arc<Mutex<u16>> = Arc::new(Mutex::new(0));
     let pending_approval: Arc<Mutex<Option<tokio::sync::oneshot::Sender<bool>>>> =
         Arc::new(Mutex::new(None));
+    let active_pairing: Arc<Mutex<Option<(PairingToken, u64)>>> = Arc::new(Mutex::new(None));
+    let visibility_atomic = Arc::new(std::sync::atomic::AtomicI32::new(0));
+    let mdns_handle: Arc<Mutex<Option<discovery::ServiceDaemon>>> = Arc::new(Mutex::new(None));
 
     let toast_timer = Rc::new(slint::Timer::default());
     let show_toast = {
@@ -269,6 +275,9 @@ fn main() -> Result<()> {
         let dest_rx = Arc::clone(&dest_dir_state);
         let port_state = Arc::clone(&listen_port_state);
         let approval_slot = Arc::clone(&pending_approval);
+        let pairing_slot = Arc::clone(&active_pairing);
+        let vis_rx = Arc::clone(&visibility_atomic);
+        let mdns_slot = Arc::clone(&mdns_handle);
 
         rt.spawn(async move {
             let bind_addr = SocketAddr::from(([0, 0, 0, 0], 0));
@@ -293,7 +302,11 @@ fn main() -> Result<()> {
                 None => format!("0.0.0.0:{local_port}"),
             };
             let short_id: String = id.fingerprint_hex().chars().take(8).collect();
-            let _mdns = discovery::advertise(&dev_name, &short_id, local_port).ok();
+            if let Ok((daemon, _name)) = discovery::advertise(&dev_name, &short_id, local_port)
+                && let Ok(mut g) = mdns_slot.lock()
+            {
+                *g = Some(daemon);
+            }
 
             let weak_init = weak.clone();
             let _ = slint::invoke_from_event_loop(move || {
@@ -310,6 +323,10 @@ fn main() -> Result<()> {
                     .unwrap_or_else(|_| platform::default_receive_dir());
                 let weak_conn = weak.clone();
                 let approval_conn = Arc::clone(&approval_slot);
+                let pairing_conn = Arc::clone(&pairing_slot);
+                let id_conn = id.clone();
+                let name_conn = dev_name.clone();
+                let vis_conn = Arc::clone(&vis_rx);
 
                 tokio::spawn(async move {
                     let conn = match incoming.await {
@@ -326,82 +343,208 @@ fn main() -> Result<()> {
                     };
                     let peer_addr = conn.remote_address().to_string();
 
-                    let (atx, arx) = tokio::sync::oneshot::channel::<bool>();
-                    if let Ok(mut slot) = approval_conn.lock() {
-                        *slot = Some(atx);
-                    }
-                    let summary_prompt = format!(
-                        "Encrypted transfer request from {peer_addr}. Accept and save to your receive folder?"
-                    );
-                    let weak_prompt = weak_conn.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = weak_prompt.upgrade() {
-                            ui.set_pending_incoming(true);
-                            ui.set_pending_incoming_summary(summary_prompt.into());
-                            ui.set_incoming_status("Waiting for your approval...".into());
-                            ui.set_active_screen(2);
-                        }
-                    });
-
-                    if !arx.await.unwrap_or(false) {
-                        conn.close(1u32.into(), b"declined");
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(ui) = weak_conn.upgrade() {
-                                ui.set_pending_incoming(false);
-                                ui.set_incoming_status("Incoming transfer declined.".into());
-                            }
-                        });
+                    // Enforce Hidden visibility mode immediately.
+                    if vis_conn.load(std::sync::atomic::Ordering::SeqCst) == 2 {
+                        conn.close(2u32.into(), b"hidden");
                         return;
                     }
 
-                    let weak_go = weak_conn.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = weak_go.upgrade() {
-                            ui.set_pending_incoming(false);
-                            ui.set_incoming_status("Accepted — receiving files...".into());
-                            ui.set_active_screen(4);
-                        }
-                    });
+                    let (mut send, mut recv) = match conn.accept_bi().await {
+                        Ok(s) => s,
+                        Err(_) => return,
+                    };
 
                     let cfg = EngineConfig {
                         conflict_policy: ConflictPolicy::KeepBoth,
                         ..EngineConfig::default()
                     };
-                    let (ptx, mut prx) = mpsc::channel::<ProgressSnapshot>(16);
-                    let weak_p = weak_conn.clone();
-                    let peer_label = peer_addr.clone();
-                    tokio::spawn(async move {
-                        while let Some(snap) = prx.recv().await {
-                            let w = weak_p.clone();
-                            let p = peer_label.clone();
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(ui) = w.upgrade() {
-                                    update_transfer_model(&ui, &snap, "Incoming transfer", &p);
-                                }
-                            });
-                        }
-                    });
-
-                    match recv_batch_quic(&conn, &dest_conn, &store_conn, &cfg, &peer_addr, Some(ptx)).await {
-                        Ok(summary) => {
-                            let msg = format!(
-                                "Received {} file(s) ({})",
-                                summary.files_completed,
-                                format_bytes(summary.bytes_total)
-                            );
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(ui) = weak_conn.upgrade() {
-                                    ui.set_incoming_status(msg.into());
-                                }
-                            });
-                        }
+                    let first_msg = match read_frame_with_limit(&mut recv, cfg.max_frame_payload_len).await {
+                        Ok(m) => m,
                         Err(err) => {
-                            let msg = format!("Receive error: {err}");
+                            let msg = format!("Protocol error: {err}");
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(ui) = weak_conn.upgrade() {
                                     ui.set_incoming_status(msg.into());
                                 }
                             });
+                            return;
+                        }
+                    };
+
+                    match first_msg {
+                        ControlMessage::PairRequest {
+                            device_id,
+                            device_name,
+                            os_type,
+                            cert_der,
+                            token_hex,
+                        } => {
+                            let active = pairing_conn.lock().ok().and_then(|g| g.clone());
+                            let Some((expected_tok, exp_unix)) = active else {
+                                let _ = write_frame(
+                                    &mut send,
+                                    &ControlMessage::PairResult {
+                                        accepted: false,
+                                        device_id: id_conn.fingerprint_hex(),
+                                        device_name: name_conn,
+                                        os_type: std::env::consts::OS.to_owned(),
+                                        cert_der: id_conn.cert_der.clone(),
+                                        reason: "no active pairing offer".into(),
+                                    },
+                                )
+                                .await;
+                                let _ = send.finish();
+                                return;
+                            };
+                            let peer_ip = conn.remote_address().ip().to_string();
+                            match handle_pair_after_request(
+                                &mut send,
+                                &id_conn,
+                                &name_conn,
+                                &peer_ip,
+                                &expected_tok,
+                                exp_unix,
+                                &store_conn,
+                                device_id,
+                                device_name.clone(),
+                                os_type,
+                                cert_der,
+                                token_hex,
+                            )
+                            .await
+                            {
+                                Ok(_) => {
+                                    let msg = format!("Paired with {device_name}");
+                                    let _ = slint::invoke_from_event_loop(move || {
+                                        if let Some(ui) = weak_conn.upgrade() {
+                                            ui.set_toast_text(msg.into());
+                                        }
+                                    });
+                                }
+                                Err(err) => {
+                                    let msg = format!("Pairing rejected: {err}");
+                                    let _ = slint::invoke_from_event_loop(move || {
+                                        if let Some(ui) = weak_conn.upgrade() {
+                                            ui.set_toast_text(msg.into());
+                                        }
+                                    });
+                                }
+                            }
+                            let _ = send.finish();
+                        }
+                        ControlMessage::BatchOffer {
+                            transfer_id,
+                            sender_name,
+                            total_entries,
+                            total_files,
+                            total_dirs,
+                            total_bytes,
+                            chunk_size,
+                        } => {
+                            let (atx, arx) = tokio::sync::oneshot::channel::<bool>();
+                            if let Ok(mut slot) = approval_conn.lock() {
+                                *slot = Some(atx);
+                            }
+                            let summary_prompt = format!(
+                                "{sender_name} ({peer_addr}) wants to send {total_files} file(s) ({}). Accept and save?",
+                                format_bytes(total_bytes)
+                            );
+                            let weak_prompt = weak_conn.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak_prompt.upgrade() {
+                                    ui.set_pending_incoming(true);
+                                    ui.set_pending_incoming_summary(summary_prompt.into());
+                                    ui.set_incoming_status("Waiting for your approval...".into());
+                                    ui.set_active_screen(2);
+                                }
+                            });
+
+                            if !arx.await.unwrap_or(false) {
+                                let _ = write_frame(
+                                    &mut send,
+                                    &ControlMessage::Decline {
+                                        transfer_id,
+                                        reason: "declined by user".into(),
+                                    },
+                                )
+                                .await;
+                                let _ = send.finish();
+                                conn.close(1u32.into(), b"declined");
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(ui) = weak_conn.upgrade() {
+                                        ui.set_pending_incoming(false);
+                                        ui.set_incoming_status("Incoming transfer declined.".into());
+                                    }
+                                });
+                                return;
+                            }
+
+                            let weak_go = weak_conn.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak_go.upgrade() {
+                                    ui.set_pending_incoming(false);
+                                    ui.set_incoming_status("Accepted — receiving files...".into());
+                                    ui.set_active_screen(4);
+                                }
+                            });
+
+                            let (ptx, mut prx) = mpsc::channel::<ProgressSnapshot>(16);
+                            let weak_p = weak_conn.clone();
+                            let peer_label = format!("{sender_name} ({peer_addr})");
+                            tokio::spawn(async move {
+                                while let Some(snap) = prx.recv().await {
+                                    let w = weak_p.clone();
+                                    let p = peer_label.clone();
+                                    let _ = slint::invoke_from_event_loop(move || {
+                                        if let Some(ui) = w.upgrade() {
+                                            update_transfer_model(&ui, &snap, "Incoming transfer", &p);
+                                        }
+                                    });
+                                }
+                            });
+
+                            match recv_batch_after_offer(
+                                &mut send,
+                                &mut recv,
+                                transfer_id,
+                                total_entries,
+                                total_files,
+                                total_dirs,
+                                total_bytes,
+                                chunk_size,
+                                &dest_conn,
+                                &store_conn,
+                                &cfg,
+                                &sender_name,
+                                Some(ptx),
+                            )
+                            .await
+                            {
+                                Ok(summary) => {
+                                    let msg = format!(
+                                        "Received {} file(s) ({})",
+                                        summary.files_completed,
+                                        format_bytes(summary.bytes_total)
+                                    );
+                                    let _ = slint::invoke_from_event_loop(move || {
+                                        if let Some(ui) = weak_conn.upgrade() {
+                                            ui.set_incoming_status(msg.into());
+                                        }
+                                    });
+                                }
+                                Err(err) => {
+                                    let msg = format!("Receive error: {err}");
+                                    let _ = slint::invoke_from_event_loop(move || {
+                                        if let Some(ui) = weak_conn.upgrade() {
+                                            ui.set_incoming_status(msg.into());
+                                        }
+                                    });
+                                }
+                            }
+                            let _ = send.finish();
+                        }
+                        _ => {
+                            let _ = send.finish();
                         }
                     }
                 });
@@ -666,12 +809,13 @@ fn main() -> Result<()> {
         });
     }
 
-    // Real QR pairing offer (real LAN IP + scannable QR bitmap)
+    // Real QR pairing offer (real LAN IP + scannable QR bitmap + stored active token)
     {
         let weak = ui.as_weak();
         let id = identity.clone();
         let name = device_name.clone();
         let port_state = Arc::clone(&listen_port_state);
+        let pairing_slot = Arc::clone(&active_pairing);
         let toast = show_toast.clone();
         ui.on_generate_qr_clicked(move || {
             let port = port_state.lock().map(|p| *p).unwrap_or(0);
@@ -681,10 +825,13 @@ fn main() -> Result<()> {
             } else {
                 vec![]
             };
-            if let Ok((offer, _tok)) = QrPairingOffer::create(&name, &id.fingerprint, addrs, DEFAULT_PAIR_TTL_SECS)
+            if let Ok((offer, tok)) = QrPairingOffer::create(&name, &id.fingerprint, addrs, DEFAULT_PAIR_TTL_SECS)
                 && let Ok(payload) = offer.encode_qr_payload()
                 && let Some(ui) = weak.upgrade()
             {
+                if let Ok(mut g) = pairing_slot.lock() {
+                    *g = Some((tok, offer.expires_at_unix));
+                }
                 match render_qr_image(&payload) {
                     Ok(img) => {
                         ui.set_qr_image(img);
@@ -696,6 +843,30 @@ fn main() -> Result<()> {
                 }
                 ui.set_qr_payload(payload.into());
                 toast("Generated scannable 120s QR code".into());
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let toast = show_toast.clone();
+        ui.on_copy_qr_clicked(move || {
+            if let Some(ui) = weak.upgrade() {
+                let text = ui.get_qr_payload().to_string();
+                match arboard::Clipboard::new().and_then(|mut cb| cb.set_text(text)) {
+                    Ok(()) => toast("Invite code copied to clipboard".into()),
+                    Err(err) => toast(format!("Clipboard error: {err}")),
+                }
+            }
+        });
+    }
+    {
+        let dest = Arc::clone(&dest_dir_state);
+        ui.on_open_receive_folder_clicked(move || {
+            if let Ok(dir) = dest.lock() {
+                #[cfg(windows)]
+                {
+                    let _ = std::process::Command::new("explorer.exe").arg(&*dir).spawn();
+                }
             }
         });
     }
@@ -743,22 +914,43 @@ fn main() -> Result<()> {
         let weak = ui.as_weak();
         let st = Arc::clone(&store);
         ui.on_refresh_trusted_clicked(move || {
-            let text = match st.list_trusted_devices(true) {
-                Ok(rows) if rows.is_empty() => "No trusted devices paired yet.".to_owned(),
-                Ok(rows) => rows
-                    .into_iter()
-                    .map(|d| {
-                        let flag = if d.revoked { " [REVOKED]" } else { "" };
-                        let short: String = d.device_id.chars().take(12).collect();
-                        format!("• {} ({}){flag} — {short}…", d.display_name, d.os_type)
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                Err(err) => format!("Trust store error: {err}"),
-            };
             if let Some(ui) = weak.upgrade() {
-                ui.set_trusted_text(text.into());
+                match st.list_trusted_devices(false) {
+                    Ok(rows) => {
+                        let items: Vec<PeerItem> = rows
+                            .into_iter()
+                            .map(|d| {
+                                let short: String = d.device_id.chars().take(12).collect();
+                                PeerItem {
+                                    id: d.device_id.into(),
+                                    name: d.display_name.into(),
+                                    platform_icon: platform_icon_for(&d.os_type).into(),
+                                    platform_label: d.os_type.into(),
+                                    trust_state: "trusted".into(),
+                                    trust_label: format!("ID {short}…").into(),
+                                }
+                            })
+                            .collect();
+                        ui.set_trusted_text(if items.is_empty() { "No trusted devices paired yet." } else { "" }.into());
+                        ui.set_trusted_devices(ModelRc::from(Rc::new(VecModel::from(items))));
+                    }
+                    Err(err) => {
+                        ui.set_trusted_text(format!("Trust store error: {err}").into());
+                    }
+                }
             }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let st = Arc::clone(&store);
+        let toast = show_toast.clone();
+        ui.on_revoke_device_clicked(move |device_id| {
+            let _ = st.revoke_device(device_id.as_str());
+            if let Some(ui) = weak.upgrade() {
+                ui.invoke_refresh_trusted_clicked();
+            }
+            toast("Device revoked".into());
         });
     }
 
@@ -779,15 +971,38 @@ fn main() -> Result<()> {
     }
     {
         let weak = ui.as_weak();
+        let vis = Arc::clone(&visibility_atomic);
+        let mdns_slot = Arc::clone(&mdns_handle);
+        let id = identity.clone();
+        let dev_name = device_name.clone();
+        let port_state = Arc::clone(&listen_port_state);
         let toast = show_toast.clone();
         ui.on_cycle_visibility(move || {
             if let Some(ui) = weak.upgrade() {
                 let next = (ui.get_visibility_index() + 1) % 3;
                 ui.set_visibility_index(next);
+                vis.store(next, std::sync::atomic::Ordering::SeqCst);
+                if next == 2 {
+                    if let Ok(mut g) = mdns_slot.lock()
+                        && let Some(d) = g.take()
+                    {
+                        let _ = d.shutdown();
+                    }
+                } else if let Ok(mut g) = mdns_slot.lock()
+                    && g.is_none()
+                {
+                    let port = port_state.lock().map(|p| *p).unwrap_or(0);
+                    if port > 0 {
+                        let short_id: String = id.fingerprint_hex().chars().take(8).collect();
+                        if let Ok((d, _)) = discovery::advertise(&dev_name, &short_id, port) {
+                            *g = Some(d);
+                        }
+                    }
+                }
                 let label = match next {
                     0 => "Visible to everyone nearby",
                     1 => "Visible to trusted devices only",
-                    _ => "Hidden from nearby devices",
+                    _ => "Hidden — mDNS stopped & incoming blocked",
                 };
                 toast(label.to_owned());
             }

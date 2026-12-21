@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+pub use mdns_sd::ServiceDaemon;
+use mdns_sd::{ServiceEvent, ServiceInfo};
 use serde::{Deserialize, Serialize};
 
 use crate::{CoreError, Result};

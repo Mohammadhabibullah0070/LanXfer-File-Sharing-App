@@ -463,6 +463,46 @@ where
     .await
 }
 
+/// Receive a batch after the caller has already read `BatchOffer` (enables showing
+/// sender, file count, and total size before prompting Accept / Decline).
+#[allow(clippy::too_many_arguments)]
+pub async fn recv_batch_after_offer<W, R>(
+    send: &mut W,
+    recv: &mut R,
+    transfer_id: String,
+    total_entries: u64,
+    total_files: u64,
+    total_dirs: u64,
+    total_bytes: u64,
+    chunk_size: u32,
+    dest_dir: &Path,
+    store: &TransferStore,
+    config: &EngineConfig,
+    peer_id: &str,
+    progress_tx: Option<mpsc::Sender<ProgressSnapshot>>,
+) -> Result<BatchSummary>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+    R: tokio::io::AsyncRead + Unpin,
+{
+    recv_batch_inner(
+        send,
+        recv,
+        transfer_id,
+        total_entries,
+        total_files,
+        total_dirs,
+        total_bytes,
+        chunk_size,
+        dest_dir,
+        store,
+        config,
+        peer_id,
+        progress_tx,
+    )
+    .await
+}
+
 /// Transport-agnostic batch receiver shared by QUIC and Framed TCP + TLS 1.3.
 #[allow(clippy::too_many_arguments)]
 pub async fn recv_batch_stream<W, R>(
@@ -502,6 +542,45 @@ where
                 )));
             }
         };
+
+    recv_batch_inner(
+        send,
+        recv,
+        transfer_id,
+        total_entries,
+        total_files,
+        total_dirs,
+        total_bytes,
+        chunk_size,
+        dest_dir,
+        store,
+        config,
+        peer_id,
+        progress_tx,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn recv_batch_inner<W, R>(
+    send: &mut W,
+    recv: &mut R,
+    transfer_id: String,
+    total_entries: u64,
+    total_files: u64,
+    total_dirs: u64,
+    total_bytes: u64,
+    chunk_size: u32,
+    dest_dir: &Path,
+    store: &TransferStore,
+    config: &EngineConfig,
+    peer_id: &str,
+    progress_tx: Option<mpsc::Sender<ProgressSnapshot>>,
+) -> Result<BatchSummary>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+    R: tokio::io::AsyncRead + Unpin,
+{
 
     if total_entries > config.max_total_entries {
         write_frame(

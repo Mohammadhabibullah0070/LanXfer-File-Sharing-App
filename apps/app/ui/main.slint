@@ -61,6 +61,7 @@ export component MainWindow inherits Window {
     // Live transfers & history (real SQLite + ProgressSnapshot)
     in property <[TransferItem]> transfers: [];
     in property <[HistoryRow]> history: [];
+    in property <[PeerItem]> trusted-devices: [];
     in property <string> trusted-text: "No trusted devices paired yet.";
 
     // Floating toast (auto-dismiss, zero layout shift)
@@ -82,6 +83,9 @@ export component MainWindow inherits Window {
     callback accept-incoming-clicked();
     callback decline-incoming-clicked();
     callback generate-qr-clicked();
+    callback copy-qr-clicked();
+    callback open-receive-folder-clicked();
+    callback revoke-device-clicked(string /* device_id */);
     callback transfer-action(string /* id */, string /* pause|resume|cancel */);
     callback refresh-history-clicked();
     callback refresh-trusted-clicked();
@@ -497,7 +501,9 @@ export component MainWindow inherits Window {
                             }
                             HorizontalLayout {
                                 alignment: start;
+                                spacing: 10px;
                                 PillButton { variant: "primary"; icon: "qr"; label: "Generate pairing offer"; clicked => { root.generate-qr-clicked(); } }
+                                PillButton { icon: "file"; label: "Copy invite code"; clicked => { root.copy-qr-clicked(); } }
                             }
                         }
                     }
@@ -578,7 +584,9 @@ export component MainWindow inherits Window {
                     vertical-stretch: 1;
                     HorizontalLayout {
                         alignment: start;
+                        spacing: 10px;
                         PillButton { compact: true; icon: "refresh"; label: "Refresh"; clicked => { root.refresh-history-clicked(); } }
+                        PillButton { compact: true; icon: "folder"; label: "Open receive folder"; clicked => { root.open-receive-folder-clicked(); } }
                     }
                     if root.history.length == 0: WarmCard {
                         VerticalLayout {
@@ -665,7 +673,17 @@ export component MainWindow inherits Window {
                                     Text { text: "Trusted devices"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; vertical-alignment: center; }
                                     PillButton { compact: true; icon: "refresh"; label: "Refresh"; clicked => { root.refresh-trusted-clicked(); } }
                                 }
-                                Text { text: root.trusted-text; color: Tokens.text-muted; font-size: Tokens.font-small; wrap: word-wrap; }
+                                if root.trusted-devices.length == 0: Text { text: root.trusted-text; color: Tokens.text-muted; font-size: Tokens.font-small; wrap: word-wrap; }
+                                for dev in root.trusted-devices: HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: space-between;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        Text { text: dev.name + " (" + dev.platform-label + ")"; color: Tokens.text-primary; font-size: Tokens.font-small; font-weight: 600; overflow: elide; }
+                                        Text { text: dev.trust-label; color: Tokens.text-muted; font-size: Tokens.font-caption; overflow: elide; }
+                                    }
+                                    PillButton { compact: true; variant: "danger"; label: "Revoke"; clicked => { root.revoke-device-clicked(dev.id); } }
+                                }
                                 Text {
                                     text: "LanXfer v" + root.app-version + " • Private key stored in Windows Credential Manager (DPAPI).";
                                     color: Tokens.text-muted; font-size: Tokens.font-caption; wrap: word-wrap;

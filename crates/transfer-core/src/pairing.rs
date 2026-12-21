@@ -289,3 +289,77 @@ where
 
     Ok(device_id)
 }
+
+/// Complete a pairing handshake when `PairRequest` has already been read by a dispatcher.
+#[allow(clippy::too_many_arguments)]
+pub async fn handle_pair_after_request<W>(
+    send: &mut W,
+    local_id: &crate::identity::DeviceIdentity,
+    local_name: &str,
+    peer_addr: &str,
+    expected_token: &PairingToken,
+    expires_at_unix: u64,
+    store: &crate::store::TransferStore,
+    device_id: String,
+    device_name: String,
+    os_type: String,
+    cert_der: Vec<u8>,
+    token_hex: String,
+) -> Result<String>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use crate::protocol::{ControlMessage, write_frame};
+
+    store.check_pairing_rate_limit(peer_addr)?;
+    let expired = now_unix() > expires_at_unix;
+    let presented = PairingToken::from_hex(&token_hex).ok();
+    let token_ok = !expired
+        && presented
+            .as_ref()
+            .is_some_and(|p| p.constant_time_eq(expected_token));
+    let cert_fp = crate::identity::to_hex(&crate::identity::fingerprint_of_cert(&cert_der));
+    let id_ok = cert_fp == device_id;
+
+    if !token_ok || !id_ok {
+        store.record_pairing_attempt(peer_addr, false)?;
+        let reason = if expired {
+            "pairing token expired"
+        } else if !id_ok {
+            "certificate fingerprint does not match device_id"
+        } else {
+            "invalid pairing token"
+        };
+        let _ = write_frame(
+            send,
+            &ControlMessage::PairResult {
+                accepted: false,
+                device_id: local_id.fingerprint_hex(),
+                device_name: local_name.to_owned(),
+                os_type: std::env::consts::OS.to_owned(),
+                cert_der: local_id.cert_der.clone(),
+                reason: reason.to_owned(),
+            },
+        )
+        .await;
+        return Err(CoreError::Tls(reason.to_owned()));
+    }
+
+    store.record_pairing_attempt(peer_addr, true)?;
+    store.pair_device(&device_id, &device_name, &os_type, &cert_der, Some(peer_addr))?;
+
+    write_frame(
+        send,
+        &ControlMessage::PairResult {
+            accepted: true,
+            device_id: local_id.fingerprint_hex(),
+            device_name: local_name.to_owned(),
+            os_type: std::env::consts::OS.to_owned(),
+            cert_der: local_id.cert_der.clone(),
+            reason: "ok".into(),
+        },
+    )
+    .await?;
+
+    Ok(device_id)
+}
