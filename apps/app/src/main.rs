@@ -234,6 +234,37 @@ fn main() -> Result<()> {
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
 
     let selected_paths: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
+
+    // Wire native OS file/folder drag-and-drop onto the Slint window via winit.
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
+        let weak_drop = ui.as_weak();
+        let sel_drop = Arc::clone(&selected_paths);
+        ui.window().on_winit_window_event(move |_win, event| {
+            if let winit::event::WindowEvent::DroppedFile(path) = event {
+                let file_name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                if let Ok(mut list) = sel_drop.lock() {
+                    list.push(path.clone());
+                }
+                let w = weak_drop.clone();
+                let s = Arc::clone(&sel_drop);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = w.upgrade() {
+                        if let Ok(list) = s.lock() {
+                            rebuild_selected_files_ui(&ui, &list);
+                        }
+                        ui.set_active_screen(1);
+                        ui.set_toast_text(format!("Added {file_name}").into());
+                    }
+                });
+            }
+            EventResult::Propagate
+        });
+    }
     let discovered_cache: Arc<Mutex<Vec<DiscoveredPeer>>> = Arc::new(Mutex::new(Vec::new()));
     let controls_map: Arc<Mutex<std::collections::HashMap<String, TransferControl>>> =
         Arc::new(Mutex::new(std::collections::HashMap::new()));
@@ -449,6 +480,10 @@ fn main() -> Result<()> {
                                 "{sender_name} ({peer_addr}) wants to send {total_files} file(s) ({}). Accept and save?",
                                 format_bytes(total_bytes)
                             );
+                            platform::notify_user(
+                                "Incoming transfer",
+                                &format!("{sender_name} wants to send {total_files} file(s) ({})", format_bytes(total_bytes)),
+                            );
                             let weak_prompt = weak_conn.clone();
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(ui) = weak_prompt.upgrade() {
@@ -526,6 +561,7 @@ fn main() -> Result<()> {
                                         summary.files_completed,
                                         format_bytes(summary.bytes_total)
                                     );
+                                    platform::notify_user("Transfer complete", &msg);
                                     let _ = slint::invoke_from_event_loop(move || {
                                         if let Some(ui) = weak_conn.upgrade() {
                                             ui.set_incoming_status(msg.into());

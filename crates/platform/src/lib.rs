@@ -172,3 +172,23 @@ pub fn pick_folder() -> Result<Option<PathBuf>, PlatformError> {
         Err(PlatformError::UnsupportedPicker)
     }
 }
+
+/// Show a best-effort native OS toast notification (non-blocking, never panics).
+pub fn notify_user(title: &str, body: &str) {
+    #[cfg(windows)]
+    {
+        let title_owned = title.to_owned();
+        let body_owned = body.to_owned();
+        std::thread::spawn(move || {
+            let _ = notify_rust::Notification::new()
+                .appname("LanXfer")
+                .summary(&title_owned)
+                .body(&body_owned)
+                .show();
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (title, body);
+    }
+}
