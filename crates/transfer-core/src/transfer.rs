@@ -75,8 +75,7 @@ async fn wait_if_paused(control: &TransferControl) -> Result<()> {
     Ok(())
 }
 
-/// Send one or more files and/or folders over QUIC using paginated manifests,
-/// streaming chunk transfer, cooperative pause/cancel, and full-file BLAKE3 verification.
+/// Send one or more files and/or folders over QUIC using paginated manifests.
 #[allow(clippy::too_many_arguments)]
 pub async fn send_batch_quic(
     conn: &quinn::Connection,
@@ -87,6 +86,69 @@ pub async fn send_batch_quic(
     control: &TransferControl,
     progress_tx: Option<mpsc::Sender<ProgressSnapshot>>,
 ) -> Result<BatchSummary> {
+    let (mut send, mut recv) = conn
+        .open_bi()
+        .await
+        .map_err(|e| CoreError::Transport(format!("open_bi failed: {e}")))?;
+    let summary = send_batch_stream(
+        &mut send,
+        &mut recv,
+        transfer_id,
+        sources,
+        sender_name,
+        config,
+        control,
+        progress_tx,
+    )
+    .await?;
+    let _ = send.finish();
+    Ok(summary)
+}
+
+/// Send one or more files and/or folders over a framed TCP + TLS 1.3 stream.
+#[allow(clippy::too_many_arguments)]
+pub async fn send_batch_tcp<S>(
+    tls_stream: S,
+    transfer_id: &str,
+    sources: &[PathBuf],
+    sender_name: &str,
+    config: &EngineConfig,
+    control: &TransferControl,
+    progress_tx: Option<mpsc::Sender<ProgressSnapshot>>,
+) -> Result<BatchSummary>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let (mut recv, mut send) = tokio::io::split(tls_stream);
+    send_batch_stream(
+        &mut send,
+        &mut recv,
+        transfer_id,
+        sources,
+        sender_name,
+        config,
+        control,
+        progress_tx,
+    )
+    .await
+}
+
+/// Transport-agnostic batch sender shared by QUIC and Framed TCP + TLS 1.3.
+#[allow(clippy::too_many_arguments)]
+pub async fn send_batch_stream<W, R>(
+    send: &mut W,
+    recv: &mut R,
+    transfer_id: &str,
+    sources: &[PathBuf],
+    sender_name: &str,
+    config: &EngineConfig,
+    control: &TransferControl,
+    progress_tx: Option<mpsc::Sender<ProgressSnapshot>>,
+) -> Result<BatchSummary>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+    R: tokio::io::AsyncRead + Unpin,
+{
     let mut file_entries = Vec::new();
     let mut manifest_entries = Vec::new();
     let stats = scan_sources(sources, config, |local| {
@@ -109,13 +171,8 @@ pub async fn send_batch_quic(
     );
     reporter.emit(TransferState::Offering, "", true);
 
-    let (mut send, mut recv) = conn
-        .open_bi()
-        .await
-        .map_err(|e| CoreError::Transport(format!("open_bi failed: {e}")))?;
-
     write_frame(
-        &mut send,
+        send,
         &ControlMessage::BatchOffer {
             transfer_id: transfer_id.to_owned(),
             sender_name: sender_name.to_owned(),
@@ -134,7 +191,7 @@ pub async fn send_batch_quic(
     for chunk in manifest_entries.chunks(page_size) {
         wait_if_paused(control).await?;
         write_frame(
-            &mut send,
+            send,
             &ControlMessage::ManifestPage {
                 transfer_id: transfer_id.to_owned(),
                 page_index: page_count,
@@ -147,7 +204,7 @@ pub async fn send_batch_quic(
     drop(manifest_entries);
 
     write_frame(
-        &mut send,
+        send,
         &ControlMessage::ManifestComplete {
             transfer_id: transfer_id.to_owned(),
             page_count,
@@ -155,7 +212,7 @@ pub async fn send_batch_quic(
     )
     .await?;
 
-    match read_frame_with_limit(&mut recv, config.max_frame_payload_len).await? {
+    match read_frame_with_limit(recv, config.max_frame_payload_len).await? {
         ControlMessage::BatchAccept { .. } => {}
         ControlMessage::Decline { reason, .. } => {
             reporter.emit(TransferState::Declined, "", true);
@@ -178,7 +235,7 @@ pub async fn send_batch_quic(
     for item in file_entries {
         if control.is_cancelled() {
             let _ = write_frame(
-                &mut send,
+                send,
                 &ControlMessage::Cancel {
                     transfer_id: transfer_id.to_owned(),
                     reason: "cancelled by sender".into(),
@@ -196,7 +253,7 @@ pub async fn send_batch_quic(
         let src_mtime_ns = mtime_ns_of(&meta);
 
         write_frame(
-            &mut send,
+            send,
             &ControlMessage::FileStart {
                 transfer_id: transfer_id.to_owned(),
                 entry_id: item.entry.entry_id,
@@ -208,7 +265,7 @@ pub async fn send_batch_quic(
         .await?;
 
         let (skip_file, verified_set): (bool, HashSet<u64>) =
-            match read_frame_with_limit(&mut recv, config.max_frame_payload_len).await? {
+            match read_frame_with_limit(recv, config.max_frame_payload_len).await? {
                 ControlMessage::FileResume {
                     skip_file,
                     verified_chunks,
@@ -251,7 +308,7 @@ pub async fn send_batch_quic(
                 let len_u32 = u32::try_from(to_read)
                     .map_err(|_| CoreError::Protocol("chunk length overflows u32".into()))?;
                 write_frame(
-                    &mut send,
+                    send,
                     &ControlMessage::ChunkHeader {
                         transfer_id: transfer_id.to_owned(),
                         chunk_index,
@@ -268,7 +325,7 @@ pub async fn send_batch_quic(
                     .await
                     .map_err(|e| CoreError::Transport(format!("stream flush failed: {e}")))?;
 
-                match read_frame_with_limit(&mut recv, config.max_frame_payload_len).await? {
+                match read_frame_with_limit(recv, config.max_frame_payload_len).await? {
                     ControlMessage::ChunkAck { ok: true, .. } => {}
                     ControlMessage::ChunkAck { ok: false, .. } => {
                         return Err(CoreError::IntegrityMismatch(format!(
@@ -297,7 +354,7 @@ pub async fn send_batch_quic(
 
         let file_blake3 = *hasher.finalize().as_bytes();
         write_frame(
-            &mut send,
+            send,
             &ControlMessage::FileFinalize {
                 transfer_id: transfer_id.to_owned(),
                 entry_id: item.entry.entry_id,
@@ -306,7 +363,7 @@ pub async fn send_batch_quic(
         )
         .await?;
 
-        match read_frame_with_limit(&mut recv, config.max_frame_payload_len).await? {
+        match read_frame_with_limit(recv, config.max_frame_payload_len).await? {
             ControlMessage::FileFinalizeAck { ok: true, .. } => {}
             ControlMessage::FileFinalizeAck {
                 ok: false, message, ..
@@ -328,7 +385,7 @@ pub async fn send_batch_quic(
     }
 
     write_frame(
-        &mut send,
+        send,
         &ControlMessage::BatchComplete {
             transfer_id: transfer_id.to_owned(),
             files_completed,
@@ -337,7 +394,6 @@ pub async fn send_batch_quic(
         },
     )
     .await?;
-    let _ = send.finish();
 
     reporter.emit(TransferState::Completed, "", true);
 
@@ -353,9 +409,7 @@ pub async fn send_batch_quic(
     })
 }
 
-/// Receive a multi-file / folder batch over QUIC, persisting paginated manifests
-/// directly into SQLite, creating empty directories, handling conflicts, verifying
-/// per-chunk + full-file BLAKE3, and finalizing atomically.
+/// Receive a multi-file / folder batch over QUIC.
 #[allow(clippy::too_many_arguments)]
 pub async fn recv_batch_quic(
     conn: &quinn::Connection,
@@ -369,9 +423,63 @@ pub async fn recv_batch_quic(
         .accept_bi()
         .await
         .map_err(|e| CoreError::Transport(format!("accept_bi failed: {e}")))?;
+    let summary = recv_batch_stream(
+        &mut send,
+        &mut recv,
+        dest_dir,
+        store,
+        config,
+        peer_id,
+        progress_tx,
+    )
+    .await?;
+    let _ = send.finish();
+    Ok(summary)
+}
 
+/// Receive a multi-file / folder batch over a framed TCP + TLS 1.3 stream.
+#[allow(clippy::too_many_arguments)]
+pub async fn recv_batch_tcp<S>(
+    tls_stream: S,
+    dest_dir: &Path,
+    store: &TransferStore,
+    config: &EngineConfig,
+    peer_id: &str,
+    progress_tx: Option<mpsc::Sender<ProgressSnapshot>>,
+) -> Result<BatchSummary>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let (mut recv, mut send) = tokio::io::split(tls_stream);
+    recv_batch_stream(
+        &mut send,
+        &mut recv,
+        dest_dir,
+        store,
+        config,
+        peer_id,
+        progress_tx,
+    )
+    .await
+}
+
+/// Transport-agnostic batch receiver shared by QUIC and Framed TCP + TLS 1.3.
+#[allow(clippy::too_many_arguments)]
+pub async fn recv_batch_stream<W, R>(
+    send: &mut W,
+    recv: &mut R,
+    dest_dir: &Path,
+    store: &TransferStore,
+    config: &EngineConfig,
+    peer_id: &str,
+    progress_tx: Option<mpsc::Sender<ProgressSnapshot>>,
+) -> Result<BatchSummary>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+    R: tokio::io::AsyncRead + Unpin,
+{
     let (transfer_id, total_entries, total_files, total_dirs, total_bytes, chunk_size) =
-        match read_frame_with_limit(&mut recv, config.max_frame_payload_len).await? {
+        match read_frame_with_limit(recv, config.max_frame_payload_len).await? {
             ControlMessage::BatchOffer {
                 transfer_id,
                 total_entries,
@@ -397,7 +505,7 @@ pub async fn recv_batch_quic(
 
     if total_entries > config.max_total_entries {
         write_frame(
-            &mut send,
+            send,
             &ControlMessage::Decline {
                 transfer_id: transfer_id.clone(),
                 reason: "entry count exceeds receiver limit".into(),
@@ -422,7 +530,7 @@ pub async fn recv_batch_quic(
 
     let mut received_entries: u64 = 0;
     loop {
-        match read_frame_with_limit(&mut recv, config.max_frame_payload_len).await? {
+        match read_frame_with_limit(recv, config.max_frame_payload_len).await? {
             ControlMessage::ManifestPage { entries, .. } => {
                 received_entries = received_entries.saturating_add(entries.len() as u64);
                 if received_entries > config.max_total_entries {
@@ -454,7 +562,7 @@ pub async fn recv_batch_quic(
 
     store.set_state(&transfer_id, "transferring")?;
     write_frame(
-        &mut send,
+        send,
         &ControlMessage::BatchAccept {
             transfer_id: transfer_id.clone(),
         },
@@ -476,7 +584,7 @@ pub async fn recv_batch_quic(
     let mut chunks_resumed: u64 = 0;
 
     loop {
-        match read_frame_with_limit(&mut recv, config.max_frame_payload_len).await? {
+        match read_frame_with_limit(recv, config.max_frame_payload_len).await? {
             ControlMessage::FileStart {
                 entry_id,
                 rel_path,
@@ -499,7 +607,7 @@ pub async fn recv_batch_quic(
                             reporter.files_done += 1;
                             reporter.bytes_done = reporter.bytes_done.saturating_add(file_size);
                             write_frame(
-                                &mut send,
+                                send,
                                 &ControlMessage::FileResume {
                                     transfer_id: transfer_id.clone(),
                                     entry_id,
@@ -561,7 +669,7 @@ pub async fn recv_batch_quic(
                 chunks_resumed = chunks_resumed.saturating_add(verified_chunks.len() as u64);
 
                 write_frame(
-                    &mut send,
+                    send,
                     &ControlMessage::FileResume {
                         transfer_id: transfer_id.clone(),
                         entry_id,
@@ -572,7 +680,7 @@ pub async fn recv_batch_quic(
                 .await?;
 
                 let file_blake3 = loop {
-                    match read_frame_with_limit(&mut recv, config.max_frame_payload_len).await? {
+                    match read_frame_with_limit(recv, config.max_frame_payload_len).await? {
                         ControlMessage::ChunkHeader {
                             chunk_index,
                             offset,
@@ -604,7 +712,7 @@ pub async fn recv_batch_quic(
                                 reporter.emit(TransferState::Transferring, &rel_display, false);
                             }
                             write_frame(
-                                &mut send,
+                                send,
                                 &ControlMessage::ChunkAck {
                                     transfer_id: transfer_id.clone(),
                                     chunk_index,
@@ -638,7 +746,7 @@ pub async fn recv_batch_quic(
                 if actual_full != file_blake3 {
                     store.set_entry_state(&transfer_id, entry_id, "failed", Some(&actual_full))?;
                     write_frame(
-                        &mut send,
+                        send,
                         &ControlMessage::FileFinalizeAck {
                             transfer_id: transfer_id.clone(),
                             entry_id,
@@ -656,7 +764,7 @@ pub async fn recv_batch_quic(
                 reporter.files_done += 1;
 
                 write_frame(
-                    &mut send,
+                    send,
                     &ControlMessage::FileFinalizeAck {
                         transfer_id: transfer_id.clone(),
                         entry_id,
@@ -680,7 +788,6 @@ pub async fn recv_batch_quic(
     }
 
     store.set_state(&transfer_id, "completed")?;
-    let _ = send.finish();
     reporter.emit(TransferState::Completed, "", true);
 
     Ok(BatchSummary {

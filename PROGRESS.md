@@ -57,8 +57,18 @@
   - [x] Real two-process CLI test (`transfer-cli recv` + `send` + `history`) — **PASS** (`134.1 MiB/s`, SQLite history verified)
   - [x] **4.1 GiB (`4,401,922,048` B) streaming & RSS test (`--release`)** — **PASS** (`15.97s`, **262.8 MiB/s**, PeakRSS **Send=25.1 MB / Recv=19.7 MB**)
   - [x] `cargo ndk -t arm64-v8a --platform 26 check -p transfer-core` — **PASS** (1.14s)
-- [ ] **Phase 4 — Networking, Discovery, and Security** *(Next — awaiting approval)*
-- [ ] **Phase 5 — Desktop Applications (Windows, macOS, Linux)**
+- [x] **Phase 4 — Networking, Discovery, and Security** *(Complete for Windows + Android; awaiting approval for Phase 5)*
+  - [x] Committed Phase 1–3 baseline (`5100b4a`)
+  - [x] Added `trust.rs` (persistent trusted-device CRUD, `KeyChanged` warning detection, revocation, sliding-window pairing rate limiter: 5 failures / 300s)
+  - [x] Added `pairing.rs` (128-bit CSPRNG `PairingToken` via `getrandom`, `Zeroize`, `subtle` constant-time eq, redacted `Debug`, `QrPairingOffer` encode/parse/expiry verification)
+  - [x] Added `tcp_transport.rs` (`TcpTlsServer` + `connect_tcp_tls` via `tokio-rustls`, sharing `PinnedFingerprintVerifier` & `ControlMessage` framing with QUIC)
+  - [x] Hardened `discovery.rs` (`browse_with_diagnostics` returning dual-stack IPv4/IPv6 addresses, sanitized names, dedup, actionable firewall/VLAN/permission hint)
+  - [x] Added `pake.rs` (optional PIN pairing via `spake2 0.4.0` with explicit audit caveat, `Zeroize`, constant-time key confirmation)
+  - [x] Added live wire QR pairing handshake (`send_pair_request_stream` / `handle_pair_request_stream`) enforcing rate limiting, expiry, cert-fingerprint match, and SQLite persistence
+  - [x] Generalized batch transfer engine (`send_batch_stream` / `recv_batch_stream`) powering both QUIC and full Framed TCP+TLS batch transfers (`send_batch_tcp` / `recv_batch_tcp`)
+  - [x] `cargo test --workspace` — **26 passed, 0 failed, 1 ignored** (all 9 `phase4_security` tests passed incl. TCP+TLS batch, live QR pairing, SPAKE2 PAKE)
+  - [x] `cargo ndk -t arm64-v8a --platform 26 check -p transfer-core` — **PASS** (2.37s)
+- [ ] **Phase 5 — Windows Desktop Application** *(Next — awaiting approval)*
 - [ ] **Phase 6 — Android Application**
 - [ ] **Phase 7 — iOS Application**
 - [ ] **Phase 8 — Hardening and Release**

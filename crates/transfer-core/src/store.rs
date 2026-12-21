@@ -129,7 +129,7 @@ impl TransferStore {
         })
     }
 
-    fn lock_conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+    pub(crate) fn lock_conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
         self.conn
             .lock()
             .map_err(|_| CoreError::Protocol("sqlite store mutex poisoned".into()))

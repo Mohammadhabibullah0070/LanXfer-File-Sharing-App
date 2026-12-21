@@ -6,16 +6,21 @@ pub mod discovery;
 pub mod error;
 pub mod identity;
 pub mod manifest;
+pub mod pairing;
+pub mod pake;
 pub mod path_safety;
 pub mod progress;
 pub mod protocol;
 pub mod store;
+pub mod tcp_transport;
 pub mod transfer;
 pub mod transport;
+pub mod trust;
 
 pub use config::{ConflictPolicy, EngineConfig};
 pub use error::{CoreError, Result};
 pub use progress::{ProgressSnapshot, TransferControl, TransferState};
+pub use trust::{PeerTrustStatus, TrustedDevice};
 
 /// ALPN identifier negotiated during TLS 1.3 handshakes.
 pub const ALPN_PROTOCOL: &[u8] = b"lanxfer/1";

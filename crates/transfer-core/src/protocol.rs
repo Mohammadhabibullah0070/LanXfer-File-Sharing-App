@@ -105,6 +105,23 @@ pub enum ControlMessage {
         transfer_id: String,
         reason: String,
     },
+
+    // --- Live encrypted pairing handshake (Phase 4) ---
+    PairRequest {
+        device_id: String,
+        device_name: String,
+        os_type: String,
+        cert_der: Vec<u8>,
+        token_hex: String,
+    },
+    PairResult {
+        accepted: bool,
+        device_id: String,
+        device_name: String,
+        os_type: String,
+        cert_der: Vec<u8>,
+        reason: String,
+    },
 }
 
 fn msg_type_tag(msg: &ControlMessage) -> u8 {
@@ -126,6 +143,8 @@ fn msg_type_tag(msg: &ControlMessage) -> u8 {
         ControlMessage::FileFinalizeAck { .. } => 17,
         ControlMessage::BatchComplete { .. } => 18,
         ControlMessage::Cancel { .. } => 19,
+        ControlMessage::PairRequest { .. } => 20,
+        ControlMessage::PairResult { .. } => 21,
     }
 }
 

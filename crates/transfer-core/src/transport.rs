@@ -10,15 +10,32 @@ use rustls::{DigitallySignedStruct, Error as RustlsError, SignatureScheme};
 use crate::identity::{DeviceIdentity, fingerprint_of_cert};
 use crate::{ALPN_PROTOCOL, CoreError, Result};
 
-/// Build a Quinn server endpoint using TLS 1.3 and `ring`.
-pub fn bind_server(bind_addr: SocketAddr, identity: &DeviceIdentity) -> Result<Endpoint> {
+/// Build a shared `rustls::ServerConfig` (TLS 1.3, ALPN `lanxfer/1`, `ring`).
+pub fn build_tls_server_config(identity: &DeviceIdentity) -> Result<rustls::ServerConfig> {
     ensure_ring_provider();
     let mut tls_cfg = rustls::ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(identity.cert_chain(), identity.private_key())
         .map_err(|e| CoreError::Tls(format!("server TLS config failed: {e}")))?;
     tls_cfg.alpn_protocols = vec![ALPN_PROTOCOL.to_vec()];
+    Ok(tls_cfg)
+}
 
+/// Build a shared `rustls::ClientConfig` pinning `expected_fp` when provided.
+pub fn build_tls_client_config(expected_fp: Option<[u8; 32]>) -> rustls::ClientConfig {
+    ensure_ring_provider();
+    let verifier = Arc::new(PinnedFingerprintVerifier { expected_fp });
+    let mut tls_cfg = rustls::ClientConfig::builder()
+        .dangerous()
+        .with_custom_certificate_verifier(verifier)
+        .with_no_client_auth();
+    tls_cfg.alpn_protocols = vec![ALPN_PROTOCOL.to_vec()];
+    tls_cfg
+}
+
+/// Build a Quinn server endpoint using TLS 1.3 and `ring`.
+pub fn bind_server(bind_addr: SocketAddr, identity: &DeviceIdentity) -> Result<Endpoint> {
+    let tls_cfg = build_tls_server_config(identity)?;
     let quic_tls = QuicServerConfig::try_from(tls_cfg)
         .map_err(|e| CoreError::Tls(format!("QUIC server TLS failed: {e}")))?;
     let server_cfg = ServerConfig::with_crypto(Arc::new(quic_tls));
@@ -28,17 +45,8 @@ pub fn bind_server(bind_addr: SocketAddr, identity: &DeviceIdentity) -> Result<E
 }
 
 /// Build a Quinn client endpoint pinning an expected server certificate fingerprint.
-/// When `expected_fp` is `None`, the caller must obtain explicit user consent out-of-band
-/// (used only during initial Phase 2 spike discovery before pairing).
 pub fn bind_client(expected_fp: Option<[u8; 32]>) -> Result<Endpoint> {
-    ensure_ring_provider();
-    let verifier = Arc::new(PinnedFingerprintVerifier { expected_fp });
-    let mut tls_cfg = rustls::ClientConfig::builder()
-        .dangerous()
-        .with_custom_certificate_verifier(verifier)
-        .with_no_client_auth();
-    tls_cfg.alpn_protocols = vec![ALPN_PROTOCOL.to_vec()];
-
+    let tls_cfg = build_tls_client_config(expected_fp);
     let quic_tls = QuicClientConfig::try_from(tls_cfg)
         .map_err(|e| CoreError::Tls(format!("QUIC client TLS failed: {e}")))?;
     let client_cfg = ClientConfig::new(Arc::new(quic_tls));
