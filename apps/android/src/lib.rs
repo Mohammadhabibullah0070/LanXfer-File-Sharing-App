@@ -461,6 +461,7 @@ fn android_main(app: slint::android::AndroidApp) {
         Arc::new(Mutex::new(None));
     let active_pairing: Arc<Mutex<Option<(PairingToken, u64)>>> = Arc::new(Mutex::new(None));
     let visibility_atomic = Arc::new(AtomicI32::new(0));
+    let conflict_atomic = Arc::new(AtomicI32::new(1));
     let mdns_handle: Arc<Mutex<Option<discovery::ServiceDaemon>>> = Arc::new(Mutex::new(None));
     let active_transfers = Arc::new(AtomicUsize::new(0));
 
@@ -541,6 +542,7 @@ fn android_main(app: slint::android::AndroidApp) {
         let approval_slot = Arc::clone(&pending_approval);
         let pairing_slot = Arc::clone(&active_pairing);
         let vis_rx = Arc::clone(&visibility_atomic);
+        let conflict_rx = Arc::clone(&conflict_atomic);
         let mdns_slot = Arc::clone(&mdns_handle);
         let svc_counter = Arc::clone(&active_transfers);
 
@@ -579,6 +581,7 @@ fn android_main(app: slint::android::AndroidApp) {
                 let id_conn = id.clone();
                 let name_conn = dev_name.clone();
                 let vis_conn = Arc::clone(&vis_rx);
+                let conflict_conn = Arc::clone(&conflict_rx);
                 let svc_conn = Arc::clone(&svc_counter);
 
                 tokio::spawn(async move {
@@ -595,7 +598,7 @@ fn android_main(app: slint::android::AndroidApp) {
                     };
 
                     let cfg = EngineConfig {
-                        conflict_policy: ConflictPolicy::KeepBoth,
+                        conflict_policy: conflict_from_index(conflict_conn.load(Ordering::SeqCst)),
                         ..EngineConfig::default()
                     };
                     let Ok(first_msg) = read_frame_with_limit(&mut recv, cfg.max_frame_payload_len).await else {
@@ -1249,6 +1252,12 @@ fn android_main(app: slint::android::AndroidApp) {
                 };
                 toast(label.to_owned());
             }
+        });
+    }
+    {
+        let conflict = Arc::clone(&conflict_atomic);
+        ui.on_conflict_changed(move |idx| {
+            conflict.store(idx, Ordering::SeqCst);
         });
     }
     {

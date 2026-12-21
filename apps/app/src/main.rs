@@ -274,6 +274,7 @@ fn main() -> Result<()> {
         Arc::new(Mutex::new(None));
     let active_pairing: Arc<Mutex<Option<(PairingToken, u64)>>> = Arc::new(Mutex::new(None));
     let visibility_atomic = Arc::new(std::sync::atomic::AtomicI32::new(0));
+    let conflict_atomic = Arc::new(std::sync::atomic::AtomicI32::new(1));
     let mdns_handle: Arc<Mutex<Option<discovery::ServiceDaemon>>> = Arc::new(Mutex::new(None));
 
     let toast_timer = Rc::new(slint::Timer::default());
@@ -308,6 +309,7 @@ fn main() -> Result<()> {
         let approval_slot = Arc::clone(&pending_approval);
         let pairing_slot = Arc::clone(&active_pairing);
         let vis_rx = Arc::clone(&visibility_atomic);
+        let conflict_rx = Arc::clone(&conflict_atomic);
         let mdns_slot = Arc::clone(&mdns_handle);
 
         rt.spawn(async move {
@@ -358,6 +360,7 @@ fn main() -> Result<()> {
                 let id_conn = id.clone();
                 let name_conn = dev_name.clone();
                 let vis_conn = Arc::clone(&vis_rx);
+                let conflict_conn = Arc::clone(&conflict_rx);
 
                 tokio::spawn(async move {
                     let conn = match incoming.await {
@@ -386,7 +389,7 @@ fn main() -> Result<()> {
                     };
 
                     let cfg = EngineConfig {
-                        conflict_policy: ConflictPolicy::KeepBoth,
+                        conflict_policy: conflict_from_index(conflict_conn.load(std::sync::atomic::Ordering::SeqCst)),
                         ..EngineConfig::default()
                     };
                     let first_msg = match read_frame_with_limit(&mut recv, cfg.max_frame_payload_len).await {
@@ -1042,6 +1045,12 @@ fn main() -> Result<()> {
                 };
                 toast(label.to_owned());
             }
+        });
+    }
+    {
+        let conflict = Arc::clone(&conflict_atomic);
+        ui.on_conflict_changed(move |idx| {
+            conflict.store(idx, std::sync::atomic::Ordering::SeqCst);
         });
     }
     {

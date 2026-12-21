@@ -90,6 +90,7 @@ export component MainWindow inherits Window {
     callback refresh-history-clicked();
     callback refresh-trusted-clicked();
     callback pick-dest-clicked();
+    callback conflict-changed(int /* policy index */);
     callback cycle-visibility();
     callback dismiss-toast();
 
@@ -719,6 +720,7 @@ export component MainWindow inherits Window {
                                     ComboBox {
                                         model: ["Ask (reject conflicts)", "Keep Both", "Skip Existing", "Replace Existing"];
                                         current-index <=> root.conflict-index;
+                                        selected(_) => { root.conflict-changed(self.current-index); }
                                     }
                                 }
                                 if root.is-compact: VerticalLayout {
@@ -727,6 +729,7 @@ export component MainWindow inherits Window {
                                     ComboBox {
                                         model: ["Ask (reject conflicts)", "Keep Both", "Skip Existing", "Replace Existing"];
                                         current-index <=> root.conflict-index;
+                                        selected(_) => { root.conflict-changed(self.current-index); }
                                     }
                                 }
                             }
