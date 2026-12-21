@@ -5827,7 +5827,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "platform",
  "tokio",
  "tracing",
  "tracing-subscriber",
