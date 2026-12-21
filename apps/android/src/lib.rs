@@ -43,6 +43,7 @@ mod jni_bridge {
 
     static ANDROID_CTX: OnceLock<AndroidCtx> = OnceLock::new();
     static PICKED_TX: OnceLock<mpsc::UnboundedSender<Vec<PathBuf>>> = OnceLock::new();
+    static DEST_TX: OnceLock<mpsc::UnboundedSender<String>> = OnceLock::new();
 
     pub fn init(vm_ptr: *mut std::ffi::c_void, activity_ptr: *mut std::ffi::c_void) {
         if vm_ptr.is_null() || activity_ptr.is_null() {
@@ -69,6 +70,10 @@ mod jni_bridge {
         let _ = PICKED_TX.set(tx);
     }
 
+    pub fn set_dest_sender(tx: mpsc::UnboundedSender<String>) {
+        let _ = DEST_TX.set(tx);
+    }
+
     fn call_void_noargs(method: &str) {
         let Some(ctx) = ANDROID_CTX.get() else { return };
         let Ok(mut env) = ctx.vm.attach_current_thread() else {
@@ -83,6 +88,46 @@ mod jni_bridge {
 
     pub fn pick_folder() {
         call_void_noargs("pickFolder");
+    }
+
+    pub fn pick_dest_folder() {
+        call_void_noargs("pickDestFolder");
+    }
+
+    pub fn get_saved_dest_label() -> Option<String> {
+        let ctx = ANDROID_CTX.get()?;
+        let mut env = ctx.vm.attach_current_thread().ok()?;
+        let val = env
+            .call_method(ctx.activity.as_obj(), "getSavedDestLabel", "()Ljava/lang/String;", &[])
+            .ok()?
+            .l()
+            .ok()?;
+        if val.is_null() {
+            return None;
+        }
+        let jstr = JString::from(val);
+        let s: String = env.get_string(&jstr).ok()?.into();
+        if s.is_empty() { None } else { Some(s) }
+    }
+
+    pub fn export_received_dir(staging_path: &std::path::Path) -> bool {
+        let Some(ctx) = ANDROID_CTX.get() else {
+            return false;
+        };
+        let Ok(mut env) = ctx.vm.attach_current_thread() else {
+            return false;
+        };
+        let Ok(jpath) = env.new_string(staging_path.to_string_lossy().as_ref()) else {
+            return false;
+        };
+        env.call_method(
+            ctx.activity.as_obj(),
+            "exportReceivedDir",
+            "(Ljava/lang/String;)Z",
+            &[JValue::Object(&jpath)],
+        )
+        .and_then(|v| v.z())
+        .unwrap_or(false)
     }
 
     pub fn open_receive_folder() {
@@ -147,6 +192,23 @@ mod jni_bridge {
             && let Some(tx) = PICKED_TX.get()
         {
             let _ = tx.send(paths);
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_lanxfer_app_MainActivity_nativeOnDestFolderChanged(
+        mut env: JNIEnv,
+        _class: JObject,
+        display_label: JString,
+    ) {
+        let Ok(jstr) = env.get_string(&display_label) else {
+            return;
+        };
+        let s: String = jstr.into();
+        if !s.is_empty()
+            && let Some(tx) = DEST_TX.get()
+        {
+            let _ = tx.send(s);
         }
     }
 }
@@ -385,7 +447,9 @@ fn android_main(app: slint::android::AndroidApp) {
     let Ok(ui) = MainWindow::new() else { return };
     ui.set_device_name(device_name.clone().into());
     ui.set_device_fingerprint(identity.fingerprint_hex().into());
-    ui.set_dest_dir(recv_dir.display().to_string().into());
+    let initial_dest = jni_bridge::get_saved_dest_label()
+        .unwrap_or_else(|| recv_dir.display().to_string());
+    ui.set_dest_dir(initial_dest.into());
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
 
     let selected_paths: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
@@ -442,6 +506,24 @@ fn android_main(app: slint::android::AndroidApp) {
                         }
                         ui.set_active_screen(1);
                         ui.set_toast_text(format!("Added {count} item(s)").into());
+                    }
+                });
+            }
+        });
+    }
+
+    // Receive user-selected SAF destination folder updates from Kotlin.
+    {
+        let (dest_tx, mut dest_rx) = mpsc::unbounded_channel::<String>();
+        jni_bridge::set_dest_sender(dest_tx);
+        let weak = ui.as_weak();
+        rt.spawn(async move {
+            while let Some(label) = dest_rx.recv().await {
+                let w = weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = w.upgrade() {
+                        ui.set_dest_dir(label.into());
+                        ui.set_toast_text("Save folder updated".into());
                     }
                 });
             }
@@ -661,6 +743,14 @@ fn android_main(app: slint::android::AndroidApp) {
                                 }
                             });
 
+                            let has_custom_dest = jni_bridge::get_saved_dest_label().is_some();
+                            let stage_dir = if has_custom_dest {
+                                let d = dest_conn.join(format!("stage_{transfer_id}"));
+                                let _ = std::fs::create_dir_all(&d);
+                                d
+                            } else {
+                                dest_conn.clone()
+                            };
                             match recv_batch_after_offer(
                                 &mut send,
                                 &mut recv,
@@ -670,7 +760,7 @@ fn android_main(app: slint::android::AndroidApp) {
                                 total_dirs,
                                 total_bytes,
                                 chunk_size,
-                                &dest_conn,
+                                &stage_dir,
                                 &store_conn,
                                 &cfg,
                                 &sender_name,
@@ -679,6 +769,9 @@ fn android_main(app: slint::android::AndroidApp) {
                             .await
                             {
                                 Ok(summary) => {
+                                    if has_custom_dest {
+                                        let _ = jni_bridge::export_received_dir(&stage_dir);
+                                    }
                                     let msg = format!(
                                         "Received {} file(s) ({})",
                                         summary.files_completed,
@@ -1020,6 +1113,11 @@ fn android_main(app: slint::android::AndroidApp) {
     {
         ui.on_open_receive_folder_clicked(|| {
             jni_bridge::open_receive_folder();
+        });
+    }
+    {
+        ui.on_pick_dest_clicked(|| {
+            jni_bridge::pick_dest_folder();
         });
     }
 

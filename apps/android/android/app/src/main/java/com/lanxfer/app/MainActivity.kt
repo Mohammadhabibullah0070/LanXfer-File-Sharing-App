@@ -32,6 +32,7 @@ class MainActivity : NativeActivity() {
     private var multicastLock: WifiManager.MulticastLock? = null
 
     private external fun nativeOnPickedPaths(joinedPaths: String)
+    private external fun nativeOnDestFolderChanged(displayLabel: String)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,6 +75,147 @@ class MainActivity : NativeActivity() {
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQ_PICK_FOLDER)
         }
+    }
+
+    @Suppress("unused")
+    fun pickDestFolder() {
+        runOnUiThread {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                )
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_PICK_DEST)
+        }
+    }
+
+    @Suppress("unused")
+    fun getSavedDestLabel(): String {
+        val raw = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_DEST_TREE_URI, null) ?: return ""
+        return try {
+            formatTreeLabel(Uri.parse(raw))
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    @Suppress("unused")
+    fun exportReceivedDir(stagingPath: String): Boolean {
+        val raw = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_DEST_TREE_URI, null) ?: return false
+        val treeUri = try {
+            Uri.parse(raw)
+        } catch (_: Exception) {
+            return false
+        }
+        val rootDocId = try {
+            DocumentsContract.getTreeDocumentId(treeUri)
+        } catch (_: Exception) {
+            return false
+        }
+        val srcRoot = File(stagingPath)
+        if (!srcRoot.exists() || !srcRoot.isDirectory) return false
+        val buf = ByteArray(256 * 1024)
+        val ok = exportDirRecursive(treeUri, rootDocId, srcRoot, buf)
+        if (ok) {
+            srcRoot.deleteRecursively()
+        }
+        return ok
+    }
+
+    private fun exportDirRecursive(
+        treeUri: Uri,
+        parentDocId: String,
+        localDir: File,
+        buf: ByteArray
+    ): Boolean {
+        val children = localDir.listFiles() ?: return true
+        var allOk = true
+        val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+        for (entry in children) {
+            if (entry.isDirectory) {
+                val subUri = findOrCreateChildDir(treeUri, parentDocId, entry.name)
+                if (subUri == null) {
+                    allOk = false
+                    continue
+                }
+                val subId = DocumentsContract.getDocumentId(subUri)
+                if (!exportDirRecursive(treeUri, subId, entry, buf)) {
+                    allOk = false
+                }
+            } else if (entry.isFile) {
+                val outUri = try {
+                    DocumentsContract.createDocument(
+                        contentResolver,
+                        parentUri,
+                        "application/octet-stream",
+                        entry.name
+                    )
+                } catch (_: Exception) {
+                    null
+                }
+                if (outUri == null) {
+                    allOk = false
+                    continue
+                }
+                try {
+                    entry.inputStream().use { input ->
+                        contentResolver.openOutputStream(outUri)?.use { output ->
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                output.write(buf, 0, n)
+                            }
+                        } ?: run { allOk = false }
+                    }
+                } catch (_: Exception) {
+                    allOk = false
+                }
+            }
+        }
+        return allOk
+    }
+
+    private fun findOrCreateChildDir(treeUri: Uri, parentDocId: String, name: String): Uri? {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        try {
+            contentResolver.query(childrenUri, projection, null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val mime = c.getString(2) ?: ""
+                    val disp = c.getString(1) ?: ""
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR && disp == name) {
+                        return DocumentsContract.buildDocumentUriUsingTree(treeUri, c.getString(0))
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+        return try {
+            DocumentsContract.createDocument(
+                contentResolver,
+                parentUri,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                name
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun formatTreeLabel(treeUri: Uri): String {
+        val docId = DocumentsContract.getTreeDocumentId(treeUri)
+        val clean = docId.substringAfter(':')
+        return if (clean.isBlank()) "Selected folder" else clean
     }
 
     @Suppress("unused")
@@ -134,9 +276,16 @@ class MainActivity : NativeActivity() {
     fun openReceiveFolder() {
         runOnUiThread {
             try {
+                val saved = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString(KEY_DEST_TREE_URI, null)
+                val targetUri = if (saved != null) {
+                    Uri.parse(saved)
+                } else {
+                    Uri.parse("content://com.android.externalstorage.documents/root/primary")
+                }
                 val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(Uri.parse("content://com.android.externalstorage.documents/root/primary"), "vnd.android.document/root")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    setDataAndType(targetUri, "vnd.android.document/root")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 startActivity(intent)
             } catch (_: Exception) {
@@ -182,6 +331,25 @@ class MainActivity : NativeActivity() {
                         nativeOnPickedPaths(stagedDir.absolutePath)
                     }
                 }.start()
+            }
+            REQ_PICK_DEST -> {
+                val treeUri = data.data ?: return
+                try {
+                    val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    contentResolver.takePersistableUriPermission(treeUri, takeFlags)
+                } catch (_: Exception) {
+                }
+                getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_DEST_TREE_URI, treeUri.toString())
+                    .apply()
+                val label = try {
+                    formatTreeLabel(treeUri)
+                } catch (_: Exception) {
+                    "Selected folder"
+                }
+                nativeOnDestFolderChanged(label)
             }
         }
     }
@@ -348,6 +516,9 @@ class MainActivity : NativeActivity() {
     companion object {
         private const val REQ_PICK_FILES = 2001
         private const val REQ_PICK_FOLDER = 2002
+        private const val REQ_PICK_DEST = 2003
         private const val NOTIFY_CHANNEL_ID = "lanxfer_alerts"
+        private const val PREFS_NAME = "lanxfer_prefs"
+        private const val KEY_DEST_TREE_URI = "dest_tree_uri"
     }
 }
