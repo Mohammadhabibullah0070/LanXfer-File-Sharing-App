@@ -1,0 +1,25 @@
+[package]
+name = "lan-transfer-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+platform = { path = "../../crates/platform" }
+slint.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+transfer-core = { path = "../../crates/transfer-core" }
+
+[build-dependencies]
+slint-build.workspace = true
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"

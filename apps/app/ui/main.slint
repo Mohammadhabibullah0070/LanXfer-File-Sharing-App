@@ -1,0 +1,70 @@
+import { AboutSlint, Button, VerticalBox, HorizontalBox } from "std-widgets.slint";
+
+export component MainWindow inherits Window {
+    title: "LAN File Transfer (Phase 2 Spike)";
+    min-width: 720px;
+    min-height: 460px;
+
+    in property <string> device-fingerprint: "not initialized";
+    in property <string> status-text: "Ready (Phase 2 feasibility spike)";
+    in property <string> selected-path: "No file or folder selected";
+    in property <string> discovered-peers: "Press 'Scan LAN' to browse _lanxfer._udp.local.";
+
+    callback scan-clicked();
+    callback pick-files-clicked();
+    callback pick-folder-clicked();
+
+    VerticalBox {
+        padding: 16px;
+        spacing: 12px;
+
+        Text {
+            text: "LAN File Transfer — Phase 2 Feasibility Spike";
+            font-size: 18px;
+            font-weight: 700;
+        }
+
+        Text {
+            text: "Identity BLAKE3: " + root.device-fingerprint;
+            wrap: word-wrap;
+            font-size: 12px;
+        }
+
+        HorizontalBox {
+            spacing: 8px;
+            Button {
+                text: "Scan LAN (mDNS)";
+                clicked => { root.scan-clicked(); }
+            }
+            Button {
+                text: "Pick Files";
+                clicked => { root.pick-files-clicked(); }
+            }
+            Button {
+                text: "Pick Folder";
+                clicked => { root.pick-folder-clicked(); }
+            }
+        }
+
+        Text {
+            text: "Selected: " + root.selected-path;
+            wrap: word-wrap;
+        }
+
+        Text {
+            text: "Nearby Devices:\n" + root.discovered-peers;
+            wrap: word-wrap;
+        }
+
+        Text {
+            text: "Status: " + root.status-text;
+            wrap: word-wrap;
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        AboutSlint {
+            max-height: 48px;
+        }
+    }
+}
