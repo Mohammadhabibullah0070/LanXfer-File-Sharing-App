@@ -79,6 +79,7 @@ export component MainWindow inherits Window {
     callback pick-files-clicked();
     callback pick-folder-clicked();
     callback clear-selection-clicked();
+    callback remove-selected-item(int /* index */);
     callback send-clicked();
     callback accept-incoming-clicked();
     callback decline-incoming-clicked();
@@ -427,10 +428,11 @@ export component MainWindow inherits Window {
                             Text { text: "Files (" + root.selected-files.length + ")"; color: Tokens.text-secondary; font-size: Tokens.font-small; font-weight: 600; }
                             ListView {
                                 vertical-stretch: 1;
-                                for f in root.selected-files: HorizontalLayout {
-                                    height: 36px; padding-left: 8px; padding-right: 8px; spacing: 10px;
-                                    Text { text: f.name; color: Tokens.text-primary; font-size: Tokens.font-small; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                                for f[idx] in root.selected-files: HorizontalLayout {
+                                    height: 40px; padding-left: 8px; padding-right: 4px; spacing: 8px;
+                                    Text { text: f.name; color: Tokens.text-primary; font-size: Tokens.font-small; horizontal-stretch: 1; min-width: 0px; overflow: elide; vertical-alignment: center; }
                                     Text { text: f.meta; color: Tokens.text-muted; font-size: Tokens.font-caption; vertical-alignment: center; }
+                                    PillButton { compact: true; variant: "ghost"; icon: "close"; label: ""; min-width: 32px; clicked => { root.remove-selected-item(idx); } }
                                 }
                             }
                         }

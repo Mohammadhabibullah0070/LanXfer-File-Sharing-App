@@ -695,6 +695,21 @@ fn main() -> Result<()> {
             }
         });
     }
+    {
+        let weak = ui.as_weak();
+        let sel = Arc::clone(&selected_paths);
+        ui.on_remove_selected_item(move |idx| {
+            if let Ok(mut list) = sel.lock() {
+                let i = idx as usize;
+                if i < list.len() {
+                    list.remove(i);
+                }
+                if let Some(ui) = weak.upgrade() {
+                    rebuild_selected_files_ui(&ui, &list);
+                }
+            }
+        });
+    }
 
     // Send real encrypted QUIC batch
     {
