@@ -45,6 +45,8 @@ export component MainWindow inherits Window {
     in property <string> activity-file: "—";
     in property <string> activity-detail: "No active transfer.";
     in property <string> incoming-status: "Listening for encrypted QUIC + TLS 1.3 transfers...";
+    in property <bool> pending-incoming: false;
+    in property <string> pending-incoming-summary: "";
 
     // History & Trusted devices
     in property <string> history-text: "No transfers recorded yet.";
@@ -60,6 +62,8 @@ export component MainWindow inherits Window {
     callback pause-clicked();
     callback resume-clicked();
     callback cancel-clicked();
+    callback accept-incoming-clicked();
+    callback decline-incoming-clicked();
     callback refresh-history-clicked();
     callback refresh-trusted-clicked();
     callback pick-dest-clicked();
@@ -279,6 +283,25 @@ export component MainWindow inherits Window {
                             Text { text: "Saving to: " + root.dest-dir; color: root.fg-muted; wrap: word-wrap; }
                             Text { text: "Identity Fingerprint (BLAKE3):\n" + root.device-fingerprint; color: root.fg-muted; font-size: 11px; wrap: word-wrap; }
                             Text { text: root.incoming-status; color: root.accent; wrap: word-wrap; }
+                        }
+                    }
+
+                    if root.pending-incoming: Rectangle {
+                        background: root.card-bg;
+                        border-radius: 8px;
+                        border-width: 2px;
+                        border-color: root.accent;
+
+                        VerticalBox {
+                            padding: 16px;
+                            spacing: 10px;
+                            Text { text: "Incoming Transfer Approval Required"; color: root.fg; font-size: 16px; font-weight: 700; }
+                            Text { text: root.pending-incoming-summary; color: root.fg-muted; wrap: word-wrap; }
+                            HorizontalBox {
+                                spacing: 10px;
+                                Button { text: "Accept Transfer"; primary: true; clicked => { root.accept-incoming-clicked(); } }
+                                Button { text: "Decline"; clicked => { root.decline-incoming-clicked(); } }
+                            }
                         }
                     }
                     Rectangle { vertical-stretch: 1; }

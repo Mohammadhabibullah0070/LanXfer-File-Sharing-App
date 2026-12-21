@@ -77,6 +77,8 @@ fn main() -> Result<()> {
     let active_control: Arc<Mutex<Option<TransferControl>>> = Arc::new(Mutex::new(None));
     let dest_dir_state: Arc<Mutex<PathBuf>> = Arc::new(Mutex::new(recv_dir_default));
     let listen_port_state: Arc<Mutex<u16>> = Arc::new(Mutex::new(0));
+    let pending_approval: Arc<Mutex<Option<tokio::sync::oneshot::Sender<bool>>>> =
+        Arc::new(Mutex::new(None));
 
     // Start background QUIC + TLS 1.3 receiver and mDNS advertiser.
     {
@@ -86,6 +88,7 @@ fn main() -> Result<()> {
         let store_rx = Arc::clone(&store);
         let dest_rx = Arc::clone(&dest_dir_state);
         let port_state = Arc::clone(&listen_port_state);
+        let approval_slot = Arc::clone(&pending_approval);
 
         rt.spawn(async move {
             let bind_addr: SocketAddr = "0.0.0.0:0".parse().unwrap_or_else(|_| SocketAddr::from(([0, 0, 0, 0], 0)));
@@ -124,6 +127,7 @@ fn main() -> Result<()> {
                     .map(|d| d.clone())
                     .unwrap_or_else(|_| platform::default_receive_dir());
                 let weak_conn = weak.clone();
+                let approval_conn = Arc::clone(&approval_slot);
 
                 tokio::spawn(async move {
                     let conn = match incoming.await {
@@ -139,6 +143,41 @@ fn main() -> Result<()> {
                         }
                     };
                     let peer_addr = conn.remote_address().to_string();
+
+                    // Require explicit user approval before accepting incoming transfers.
+                    let (atx, arx) = tokio::sync::oneshot::channel::<bool>();
+                    if let Ok(mut slot) = approval_conn.lock() {
+                        *slot = Some(atx);
+                    }
+                    let summary_prompt = format!("Encrypted transfer request from {peer_addr}. Accept and save to your receive folder?");
+                    let weak_prompt = weak_conn.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_prompt.upgrade() {
+                            ui.set_pending_incoming(true);
+                            ui.set_pending_incoming_summary(summary_prompt.into());
+                            ui.set_incoming_status("Waiting for your approval...".into());
+                            ui.set_active_tab(2);
+                        }
+                    });
+                    let approved = arx.await.unwrap_or(false);
+                    if !approved {
+                        conn.close(1u32.into(), b"declined");
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak_conn.upgrade() {
+                                ui.set_pending_incoming(false);
+                                ui.set_incoming_status("Incoming transfer declined.".into());
+                            }
+                        });
+                        return;
+                    }
+                    let weak_go = weak_conn.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_go.upgrade() {
+                            ui.set_pending_incoming(false);
+                            ui.set_incoming_status("Accepted — receiving files...".into());
+                            ui.set_active_tab(3);
+                        }
+                    });
                     let cfg = EngineConfig {
                         conflict_policy: ConflictPolicy::KeepBoth,
                         ..EngineConfig::default()
@@ -533,6 +572,28 @@ fn main() -> Result<()> {
             };
             if let Some(ui) = weak.upgrade() {
                 ui.set_trusted_text(text.into());
+            }
+        });
+    }
+
+    // Incoming transfer Accept / Decline callbacks
+    {
+        let slot = Arc::clone(&pending_approval);
+        ui.on_accept_incoming_clicked(move || {
+            if let Ok(mut g) = slot.lock()
+                && let Some(tx) = g.take()
+            {
+                let _ = tx.send(true);
+            }
+        });
+    }
+    {
+        let slot = Arc::clone(&pending_approval);
+        ui.on_decline_incoming_clicked(move || {
+            if let Ok(mut g) = slot.lock()
+                && let Some(tx) = g.take()
+            {
+                let _ = tx.send(false);
             }
         });
     }

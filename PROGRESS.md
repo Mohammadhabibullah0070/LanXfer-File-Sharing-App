@@ -74,6 +74,10 @@
   - [x] Wired live background Tokio runtime, QUIC + TLS 1.3 listener, mDNS advertising/scanning, QR offer generator, throttled progress bar, pause/resume/cancel controls, conflict policy selector, SQLite history & trusted devices
   - [x] `cargo build --release -p lan-transfer-app` — **PASS** (`22.9 MB` standalone exe)
   - [x] Release launch smoke test — **PASS** (`AliveAfter3s=True`, `WindowTitle=LAN File Transfer`)
+  - [x] Windows Credential Manager (`keyring 4.2.0` DPAPI) private-key storage verified (`identity_cert.json` on disk only, zero plaintext key)
+  - [x] Explicit Accept/Decline incoming transfer consent gate wired (`oneshot::Sender<bool>`)
+  - [x] Live GUI ↔ CLI mDNS discovery verified (`transfer-cli discover` found running `C4LYPSO [windows]` over IPv4 & IPv6)
+  - [x] Packaged portable release archive via `scripts/package-windows.ps1` → `dist/lanxfer-windows-x64.zip` (**14.3 MB**)
 - [ ] **Phase 6 — Android Application** *(Next — awaiting approval)*
 - [ ] **Phase 7 — iOS Application**
 - [ ] **Phase 8 — Hardening and Release**
