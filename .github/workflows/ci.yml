@@ -18,6 +18,59 @@ jobs:
       - run: cargo clippy --workspace --all-targets
       - run: cargo test --workspace
       - run: cargo build --release -p lan-transfer-app -p transfer-cli
+      - name: Upload Windows release binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: lanxfer-windows-x64
+          path: |
+            target/release/lan-transfer-app.exe
+            target/release/transfer-cli.exe
+
+  macos-and-ios:
+    name: macOS build & iOS compile check
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+      - name: Run workspace tests on macOS
+        run: cargo test --workspace
+      - name: Build macOS release binaries (Apple Silicon)
+        run: cargo build --release -p lan-transfer-app -p transfer-cli --target aarch64-apple-darwin
+      - name: Package unsigned macOS .app bundle
+        run: |
+          mkdir -p "dist/LanXfer.app/Contents/MacOS"
+          mkdir -p "dist/LanXfer.app/Contents/Resources"
+          cp target/aarch64-apple-darwin/release/lan-transfer-app "dist/LanXfer.app/Contents/MacOS/LanXfer"
+          cat > "dist/LanXfer.app/Contents/Info.plist" << 'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key><string>LanXfer</string>
+            <key>CFBundleIdentifier</key><string>com.lanxfer.app</string>
+            <key>CFBundleName</key><string>LanXfer</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>NSLocalNetworkUsageDescription</key><string>LanXfer discovers nearby devices and transfers files directly over your local Wi-Fi or Ethernet network.</string>
+            <key>NSBonjourServices</key><array><string>_lanxfer._tcp</string><string>_lanxfer._udp</string></array>
+          </dict>
+          </plist>
+          EOF
+          hdiutil create -volname "LanXfer" -srcfolder "dist/LanXfer.app" -ov -format UDZO "dist/LanXfer-macos-arm64.dmg"
+      - name: Check iOS device & simulator targets (transfer-core + platform)
+        run: |
+          cargo check -p transfer-core -p platform --target aarch64-apple-ios
+          cargo check -p transfer-core -p platform --target aarch64-apple-ios-sim
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lanxfer-macos-arm64
+          path: |
+            dist/LanXfer-macos-arm64.dmg
+            target/aarch64-apple-darwin/release/transfer-cli
 
   android:
     name: Android (arm64-v8a release .so + debug APK)
@@ -52,3 +105,8 @@ jobs:
         with:
           gradle-version: "8.10.2"
           arguments: assembleDebug --no-daemon
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lanxfer-android-debug
+          path: apps/android/android/app/build/outputs/apk/debug/app-debug.apk
