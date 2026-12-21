@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "com.lanxfer.app"
     compileSdk = 36
+    ndkVersion = "30.0.16248370"
 
     defaultConfig {
         applicationId = "com.lanxfer.app"
