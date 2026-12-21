@@ -12,7 +12,6 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 transfer-core = { path = "../transfer-core" }
-platform = { path = "../platform" }
 
 [lints]
 workspace = true

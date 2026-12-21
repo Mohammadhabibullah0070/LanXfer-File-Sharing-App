@@ -27,6 +27,7 @@ pub enum PlatformError {
     KeyStore(String),
 }
 
+#[cfg(windows)]
 #[derive(Serialize, Deserialize)]
 struct StoredCertOnly {
     cert_der: Vec<u8>,

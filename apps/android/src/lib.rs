@@ -1070,8 +1070,30 @@ fn android_main(app: slint::android::AndroidApp) {
                     ..EngineConfig::default()
                 };
                 match send_batch_quic(&conn, &tx_id, &sources, "android", &cfg, &control, Some(ptx)).await {
-                    Ok(_) => jni_bridge::show_notification("Transfer sent", &format!("Sent {title}")),
+                    Ok(_) => {
+                        for src in &sources {
+                            if src.to_string_lossy().contains("/outbox/") {
+                                if src.is_dir() {
+                                    let _ = std::fs::remove_dir_all(src);
+                                } else {
+                                    let _ = std::fs::remove_file(src);
+                                }
+                            }
+                        }
+                        jni_bridge::show_notification("Transfer sent", &format!("Sent {title}"));
+                    }
                     Err(err) => {
+                        if control.is_cancelled() {
+                            for src in &sources {
+                                if src.to_string_lossy().contains("/outbox/") {
+                                    if src.is_dir() {
+                                        let _ = std::fs::remove_dir_all(src);
+                                    } else {
+                                        let _ = std::fs::remove_file(src);
+                                    }
+                                }
+                            }
+                        }
                         let msg = format!("Send failed: {err}");
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(ui) = weak_tx.upgrade() {

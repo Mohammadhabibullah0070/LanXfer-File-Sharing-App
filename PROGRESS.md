@@ -1,8 +1,8 @@
 # Project Progress (PROGRESS.md)
 
-**Current Phase:** Phase 2 — Feasibility Spike *(COMPLETE — awaiting approval for Phase 3)*  
+**Current Phase:** Phase 7 — Hardening & Release *(Complete for Windows + Android; macOS/iOS/Linux deferred under ADR-011)*  
 **Last Updated:** 2026-12-21  
-**Application Source Code Written:** Phase 2 spike (`crates/transfer-core`, `crates/platform`, `crates/transfer-cli`, `apps/app`)
+**Application Source Code Written:** `crates/transfer-core`, `crates/platform`, `crates/transfer-cli`, `apps/app`, `apps/android`
 
 ---
 
@@ -79,15 +79,24 @@
   - [x] Live GUI ↔ CLI mDNS discovery verified (`transfer-cli discover` found running `C4LYPSO [windows]` over IPv4 & IPv6)
   - [x] Packaged portable release archive via `scripts/package-windows.ps1` → `dist/lanxfer-windows-x64.zip` (**14.9 MB**)
   - [x] Merged polished **Direction B — Warm Everyday** UI (`tokens.slint`, `icons.slint`, `components.slint`, adaptive sidebar/bottom-nav, floating toast, cancel guard, clickable visibility pill, zero mocks/scenarios) into `apps/app/` (`lan-transfer-app.exe`)
-- [x] **Phase 6 — Android Application** *(APK built & verified; awaiting real-device test)*
+- [x] **Phase 6 — Android Application** *(Complete & verified on real hardware `e986518553b2`)*
   - [x] Created `apps/android/` (`cdylib` reusing `apps/app/ui/main.slint` Direction B UI + `transfer-core` + `platform` + `qrcode`, excluded from desktop workspace checks)
-  - [x] Gated desktop-only `rfd` dependency under desktop `cfg(target_os)` in `crates/platform/Cargo.toml`
-  - [x] Created Gradle project shell `apps/android/android/` with `AndroidManifest.xml` (`INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, `NEARBY_WIFI_DEVICES`, `ACCESS_LOCAL_NETWORK`, `POST_NOTIFICATIONS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`), Kotlin `MainActivity` (`MulticastLock` + runtime permissions), and `TransferService`
-  - [x] Installed portable Gradle `8.10.2` and verified `scripts/build-android.ps1`
-  - [x] Built `liblanxfer_android.so` (`arm64-v8a`, **32.8 MB**) via `cargo-ndk` (0 errors)
-  - [x] Built real installable **`app-debug.apk` (33.6 MB)** via `gradle assembleDebug` (0 errors)
-  - [ ] Real Android device testing (no device attached via `adb` yet)
-- [ ] **Phase 7 — Hardening and Release** *(Next — awaiting approval)*
+  - [x] Upgraded to **Android NDK r30 (`30.0.16248370`)** for Slint Skia `std::__ndk1::__hash_memory` ABI compatibility
+  - [x] Added Kotlin ↔ Rust JNI bridge (`MainActivity.kt` with `System.loadLibrary("lanxfer_android")`): SAF multi-file/nested-folder pickers (`ACTION_OPEN_DOCUMENT` / `ACTION_OPEN_DOCUMENT_TREE`), persistent SAF **Save to** folder picker + post-verify export, clipboard copy, `TransferService` foreground notifications, local alerts, and **Open folder**
+  - [x] Wired full parity callbacks: `pick_files`, `pick_folder`, `remove_selected_item`, `clear_selection`, `select_peer`, `send_clicked`, bidirectional `transfer_action` (`Pause`/`Resume`/`Cancel`), offer-first Accept/Decline gate, `PairRequest` + paste-code pairing, `refresh_history` / `clear_history`, `refresh_trusted` / `revoke_device`, live `conflict_changed`, `cycle_visibility`
+  - [x] Fixed mobile portrait responsiveness across all 7 screens (`char-wrap` for fingerprints/paths/QR JSON, stacked cards, `ScrollView` wrappers, cancel modal `preferred-height`, **Quick access** buttons on More)
+  - [x] Filtered out self-discovery from mDNS scan results and added teal adaptive launcher icon (`ic_launcher.xml`)
+  - [x] Verified live two-way **Windows ↔ Android** Wi-Fi transfers (including multi-hundred-MB and 2.2 GiB video files) on physical Xiaomi device `e986518553b2`
+- [x] **Phase 7 — Hardening and Release** *(Complete for Windows + Android; see honest deferred list below)*
+  - [x] Fixed bidirectional `Pause`-before-`ChunkAck` race and added `crates/transfer-core/tests/pause_resume_sync.rs` (4/4 QUIC+TLS combinations passing)
+  - [x] Fixed `clear_history()` to remove all records including stale interrupted rows
+  - [x] Added automatic `cacheDir/outbox/` cleanup after completed or cancelled outgoing Android transfers
+  - [x] Gated `StoredCertOnly` under `#[cfg(windows)]` and removed unused `platform` dep from `transfer-cli`
+  - [x] Full workspace test suite: **`cargo test --workspace` → 30 passed, 0 failed, 1 ignored** (`10,000` small files stress test previously verified at 60.91s)
+  - [x] Added `.github/workflows/ci.yml` (Windows clippy/test/release build + Android NDK r30 arm64-v8a build)
+  - [x] Packaged fresh Windows release archive: `dist/lanxfer-windows-x64.zip` (**15.4 MB**)
+  - [x] Built & installed fresh Android APK: `app-debug.apk` (**26.3 MB**) onto `e986518553b2` (`Success`)
+  - [ ] **Deferred / unavailable locally:** macOS/iOS/Linux builds (`ADR-011`), hardware-backed Android Keystore wrapper, in-app camera QR scanner, WiX `.msi` (WiX v4 not installed), signed release `.apk`/`.aab` keystore, `iperf3` LAN baseline, `cargo-clippy`/`cargo-audit`/`cargo-deny`/`cargo-fuzz` (not installed locally), `rustls` PQ provider migration (`ring` → `aws-lc-rs` eval)
 
 ---
 
