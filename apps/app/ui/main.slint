@@ -88,6 +88,7 @@ export component MainWindow inherits Window {
     callback revoke-device-clicked(string /* device_id */);
     callback transfer-action(string /* id */, string /* pause|resume|cancel */);
     callback refresh-history-clicked();
+    callback clear-history-clicked();
     callback refresh-trusted-clicked();
     callback pick-dest-clicked();
     callback conflict-changed(int /* policy index */);
@@ -653,9 +654,10 @@ export component MainWindow inherits Window {
                     vertical-stretch: 1;
                     HorizontalLayout {
                         alignment: start;
-                        spacing: 10px;
+                        spacing: 8px;
                         PillButton { compact: true; icon: "refresh"; label: "Refresh"; clicked => { root.refresh-history-clicked(); } }
-                        PillButton { compact: true; icon: "folder"; label: root.is-compact ? "Open folder" : "Open receive folder"; clicked => { root.open-receive-folder-clicked(); } }
+                        PillButton { compact: true; icon: "folder"; label: root.is-compact ? "Folder" : "Open receive folder"; clicked => { root.open-receive-folder-clicked(); } }
+                        if root.history.length > 0: PillButton { compact: true; variant: "ghost"; icon: "close"; label: "Clear"; clicked => { root.clear-history-clicked(); } }
                     }
                     if root.history.length == 0: WarmCard {
                         VerticalLayout {

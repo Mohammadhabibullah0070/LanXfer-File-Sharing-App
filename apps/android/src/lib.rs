@@ -1166,6 +1166,24 @@ fn android_main(app: slint::android::AndroidApp) {
     {
         let weak = ui.as_weak();
         let st = Arc::clone(&store);
+        let toast = show_toast.clone();
+        ui.on_clear_history_clicked(move || {
+            match st.clear_history() {
+                Ok(n) => {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.invoke_refresh_history_clicked();
+                    }
+                    toast(format!("Cleared {n} history entry(s)"));
+                }
+                Err(err) => {
+                    toast(format!("Clear history failed: {err}"));
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let st = Arc::clone(&store);
         ui.on_refresh_trusted_clicked(move || {
             if let Some(ui) = weak.upgrade() {
                 match st.list_trusted_devices(false) {

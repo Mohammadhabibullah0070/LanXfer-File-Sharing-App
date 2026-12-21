@@ -451,6 +451,16 @@ impl TransferStore {
         Ok(out)
     }
 
+    /// Delete completed, failed, cancelled, and declined transfers from local history.
+    pub fn clear_history(&self) -> Result<usize> {
+        let conn = self.lock_conn()?;
+        let deleted = conn.execute(
+            "DELETE FROM transfers WHERE state IN ('completed', 'failed', 'cancelled', 'declined')",
+            [],
+        )?;
+        Ok(deleted)
+    }
+
     pub fn list_dir_entries(&self, transfer_id: &str) -> Result<Vec<String>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn.prepare(
