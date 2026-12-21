@@ -224,7 +224,7 @@ export component MainWindow inherits Window {
                     spacing: 16px;
                     vertical-stretch: 1;
 
-                    HorizontalLayout {
+                    if !root.is-compact: HorizontalLayout {
                         spacing: 12px;
                         WarmCard {
                             horizontal-stretch: 1;
@@ -239,9 +239,9 @@ export component MainWindow inherits Window {
                                     Icon { name: "file"; size: 22px; tint: Tokens.accent; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
                                 }
                                 VerticalLayout {
-                                    alignment: center; spacing: 2px;
-                                    Text { text: "Send Files"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
-                                    Text { text: "Photos, videos, documents"; color: Tokens.text-muted; font-size: Tokens.font-small; }
+                                    horizontal-stretch: 1; alignment: center; spacing: 2px;
+                                    Text { text: "Send Files"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; overflow: elide; }
+                                    Text { text: "Photos, videos, documents"; color: Tokens.text-muted; font-size: Tokens.font-small; overflow: elide; }
                                 }
                             }
                         }
@@ -259,9 +259,50 @@ export component MainWindow inherits Window {
                                     Icon { name: "folder"; size: 22px; tint: Tokens.accent; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
                                 }
                                 VerticalLayout {
-                                    alignment: center; spacing: 2px;
-                                    Text { text: "Send Folder"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
-                                    Text { text: "Keep subfolders intact"; color: Tokens.text-muted; font-size: Tokens.font-small; }
+                                    horizontal-stretch: 1; alignment: center; spacing: 2px;
+                                    Text { text: "Send Folder"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; overflow: elide; }
+                                    Text { text: "Keep subfolders intact"; color: Tokens.text-muted; font-size: Tokens.font-small; overflow: elide; }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.is-compact: VerticalLayout {
+                        spacing: 10px;
+                        WarmCard {
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.pick-files-clicked(); root.active-screen = 1; }
+                            }
+                            HorizontalLayout {
+                                padding: 14px; spacing: 12px;
+                                Rectangle {
+                                    width: 44px; height: 44px; border-radius: 12px; background: Tokens.accent-soft;
+                                    Icon { name: "file"; size: 20px; tint: Tokens.accent; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1; alignment: center; spacing: 2px;
+                                    Text { text: "Send Files"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; overflow: elide; }
+                                    Text { text: "Photos, videos, documents"; color: Tokens.text-muted; font-size: Tokens.font-small; overflow: elide; }
+                                }
+                            }
+                        }
+
+                        WarmCard {
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.pick-folder-clicked(); root.active-screen = 1; }
+                            }
+                            HorizontalLayout {
+                                padding: 14px; spacing: 12px;
+                                Rectangle {
+                                    width: 44px; height: 44px; border-radius: 12px; background: Tokens.accent-soft;
+                                    Icon { name: "folder"; size: 20px; tint: Tokens.accent; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1; alignment: center; spacing: 2px;
+                                    Text { text: "Send Folder"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; overflow: elide; }
+                                    Text { text: "Keep subfolders intact"; color: Tokens.text-muted; font-size: Tokens.font-small; overflow: elide; }
                                 }
                             }
                         }
@@ -269,17 +310,20 @@ export component MainWindow inherits Window {
 
                     HorizontalLayout {
                         alignment: space-between;
+                        spacing: 8px;
                         Text {
                             text: "Nearby devices (" + root.peers.length + ")";
                             color: Tokens.text-primary;
                             font-size: Tokens.font-heading;
                             font-weight: 700;
                             vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
                         }
                         PillButton {
                             compact: true;
                             icon: "refresh";
-                            label: "Search again";
+                            label: root.is-compact ? "Refresh" : "Search again";
                             clicked => { root.scan-clicked(); }
                         }
                     }
@@ -325,11 +369,11 @@ export component MainWindow inherits Window {
                                         }
                                     }
                                     VerticalLayout {
-                                        horizontal-stretch: 1; alignment: center; spacing: 4px;
+                                        horizontal-stretch: 1; min-width: 0px; alignment: center; spacing: 4px;
                                         Text { text: peer.name; color: Tokens.text-primary; font-size: Tokens.font-body; font-weight: 700; overflow: elide; }
                                         HorizontalLayout {
                                             spacing: 8px; alignment: start;
-                                            Text { text: peer.platform-label; color: Tokens.text-muted; font-size: Tokens.font-caption; vertical-alignment: center; }
+                                            Text { text: peer.platform-label; color: Tokens.text-muted; font-size: Tokens.font-caption; vertical-alignment: center; overflow: elide; }
                                             StatusBadge { icon: "dot"; label: peer.trust-label; tone: "neutral"; }
                                         }
                                     }
@@ -499,8 +543,13 @@ export component MainWindow inherits Window {
                                     Text { text: root.qr-payload; color: Tokens.text-muted; font-size: 10px; wrap: word-wrap; }
                                 }
                             }
-                            HorizontalLayout {
+                            if !root.is-compact: HorizontalLayout {
                                 alignment: start;
+                                spacing: 10px;
+                                PillButton { variant: "primary"; icon: "qr"; label: "Generate pairing offer"; clicked => { root.generate-qr-clicked(); } }
+                                PillButton { icon: "file"; label: "Copy invite code"; clicked => { root.copy-qr-clicked(); } }
+                            }
+                            if root.is-compact: VerticalLayout {
                                 spacing: 10px;
                                 PillButton { variant: "primary"; icon: "qr"; label: "Generate pairing offer"; clicked => { root.generate-qr-clicked(); } }
                                 PillButton { icon: "file"; label: "Copy invite code"; clicked => { root.copy-qr-clicked(); } }
@@ -715,7 +764,7 @@ export component MainWindow inherits Window {
     // ─── Floating Toast Overlay (zero layout shift) ─────────────────────────
     if root.toast-text != "": Rectangle {
         x: root.width - self.width - 24px;
-        y: root.height - self.height - 24px;
+        y: root.is-compact ? root.height - self.height - root.safe-area-insets.bottom - 80px : root.height - self.height - 24px;
         width: Math.min(380px, root.width - 48px);
         height: 46px;
         border-radius: Tokens.r-pill;

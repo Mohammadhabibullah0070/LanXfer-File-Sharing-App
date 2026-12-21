@@ -190,19 +190,25 @@ fn android_main(app: slint::android::AndroidApp) {
     {
         let weak = ui.as_weak();
         let cache = Arc::clone(&discovered_cache);
+        let self_short_id: String = identity.fingerprint_hex().chars().take(8).collect();
         ui.on_scan_clicked(move || {
             if let Some(ui) = weak.upgrade() {
                 ui.set_discovery_state("searching".into());
             }
             let weak_bg = weak.clone();
             let cache_bg = Arc::clone(&cache);
+            let self_id = self_short_id.clone();
             std::thread::spawn(move || {
                 let res = discovery::browse_with_diagnostics(Duration::from_secs(2));
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak_bg.upgrade() else { return };
                     if let Ok(report) = res {
-                        let items: Vec<PeerItem> = report
+                        let others: Vec<DiscoveredPeer> = report
                             .peers
+                            .into_iter()
+                            .filter(|p| p.short_id != self_id)
+                            .collect();
+                        let items: Vec<PeerItem> = others
                             .iter()
                             .map(|p| PeerItem {
                                 id: p.short_id.clone().into(),
@@ -214,7 +220,7 @@ fn android_main(app: slint::android::AndroidApp) {
                             })
                             .collect();
                         if let Ok(mut g) = cache_bg.lock() {
-                            *g = report.peers;
+                            *g = others;
                         }
                         ui.set_discovery_state(if items.is_empty() { "empty" } else { "ready" }.into());
                         ui.set_discovery_hint(report.hint.unwrap_or_default().into());
