@@ -45,6 +45,7 @@ export component MainWindow inherits Window {
     in property <bool> has-qr-image: false;
     in property <image> qr-image;
     in property <string> qr-payload: "Click 'Generate pairing offer' to create a 2-minute scannable QR code.";
+    in-out property <string> pair-invite-input: "";
 
     // Send files
     in-out property <string> target-addr: "";
@@ -85,6 +86,7 @@ export component MainWindow inherits Window {
     callback decline-incoming-clicked();
     callback generate-qr-clicked();
     callback copy-qr-clicked();
+    callback pair-with-code-clicked();
     callback open-receive-folder-clicked();
     callback revoke-device-clicked(string /* device_id */);
     callback transfer-action(string /* id */, string /* pause|resume|cancel */);
@@ -570,6 +572,28 @@ export component MainWindow inherits Window {
                                     spacing: 10px;
                                     PillButton { variant: "primary"; icon: "qr"; label: "Generate pairing offer"; clicked => { root.generate-qr-clicked(); } }
                                     PillButton { icon: "file"; label: "Copy invite code"; clicked => { root.copy-qr-clicked(); } }
+                                }
+                            }
+                        }
+
+                        WarmCard {
+                            VerticalLayout {
+                                padding: 18px; spacing: 12px;
+                                Text { text: "Accept a pairing invite"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
+                                Text {
+                                    text: "Paste the invite code copied from another device's Pair screen to verify its TLS 1.3 fingerprint and save it as trusted.";
+                                    color: Tokens.text-secondary; font-size: Tokens.font-small; wrap: word-wrap;
+                                }
+                                LineEdit {
+                                    text <=> root.pair-invite-input;
+                                    placeholder-text: "Paste invite code JSON here";
+                                }
+                                HorizontalLayout {
+                                    alignment: end;
+                                    PillButton {
+                                        variant: "primary"; icon: "shield"; label: "Pair now";
+                                        clicked => { root.pair-with-code-clicked(); }
+                                    }
                                 }
                             }
                         }

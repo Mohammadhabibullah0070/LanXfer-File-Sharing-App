@@ -12,6 +12,7 @@ use transfer_core::discovery::{self, DiscoveredPeer};
 use transfer_core::identity::parse_fingerprint_hex;
 use transfer_core::pairing::{
     DEFAULT_PAIR_TTL_SECS, PairingToken, QrPairingOffer, handle_pair_after_request,
+    send_pair_request_stream,
 };
 use transfer_core::progress::{ProgressSnapshot, TransferControl, TransferState};
 use transfer_core::protocol::{ControlMessage, read_frame_with_limit, write_frame};
@@ -999,6 +1000,96 @@ fn main() -> Result<()> {
                     Err(err) => toast(format!("Clipboard error: {err}")),
                 }
             }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let id = identity.clone();
+        let name = device_name.clone();
+        let st = Arc::clone(&store);
+        let rt_pair = Arc::clone(&rt);
+        let toast = show_toast.clone();
+        ui.on_pair_with_code_clicked(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let raw = ui.get_pair_invite_input().to_string();
+            let offer = match QrPairingOffer::parse_qr_payload(raw.trim()) {
+                Ok(o) => o,
+                Err(err) => {
+                    toast(format!("Invalid invite code: {err}"));
+                    return;
+                }
+            };
+            if let Err(err) = offer.verify_not_expired() {
+                toast(format!("Invite expired: {err}"));
+                return;
+            }
+            let Ok(fp) = parse_fingerprint_hex(&offer.fingerprint_hex) else {
+                toast("Invalid device fingerprint in invite".into());
+                return;
+            };
+            let Ok(tok) = PairingToken::from_hex(&offer.token_hex) else {
+                toast("Invalid pairing token in invite".into());
+                return;
+            };
+            let Some(addr) = offer
+                .addrs
+                .iter()
+                .find(|a| a.is_ipv4())
+                .or_else(|| offer.addrs.first())
+                .copied()
+            else {
+                toast("No reachable address in invite code".into());
+                return;
+            };
+
+            toast(format!("Pairing with {}…", offer.device_name));
+            let weak_bg = weak.clone();
+            let id_bg = id.clone();
+            let name_bg = name.clone();
+            let st_bg = Arc::clone(&st);
+            let peer_label = offer.device_name.clone();
+            rt_pair.spawn(async move {
+                let res: Result<String, String> = async {
+                    let ep = bind_client(Some(fp)).map_err(|e| e.to_string())?;
+                    let conn = ep
+                        .connect(addr, "lanxfer")
+                        .map_err(|e| e.to_string())?
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
+                    let peer_ip = addr.ip().to_string();
+                    let paired = send_pair_request_stream(
+                        &mut send,
+                        &mut recv,
+                        &id_bg,
+                        &name_bg,
+                        &peer_ip,
+                        &tok,
+                        &st_bg,
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?;
+                    let _ = send.finish();
+                    conn.close(0u32.into(), b"paired");
+                    Ok(paired)
+                }
+                .await;
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak_bg.upgrade() {
+                        match res {
+                            Ok(_) => {
+                                ui.set_pair_invite_input("".into());
+                                ui.invoke_refresh_trusted_clicked();
+                                ui.set_toast_text(format!("Paired with {peer_label}").into());
+                            }
+                            Err(err) => {
+                                ui.set_toast_text(format!("Pairing failed: {err}").into());
+                            }
+                        }
+                    }
+                });
+            });
         });
     }
     {
