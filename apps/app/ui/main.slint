@@ -841,15 +841,16 @@ export component MainWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             width: Math.min(420px, parent.width - 36px);
+            height: modal-layout.preferred-height;
             TouchArea {}
-            VerticalLayout {
-                padding: 24px; spacing: 14px;
+            modal-layout := VerticalLayout {
+                padding: 22px; spacing: 14px;
                 HorizontalLayout {
                     spacing: 10px;
                     Icon { name: "warn"; size: 22px; tint: Tokens.danger; y: 2px; }
                     Text { text: root.confirm-title; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; horizontal-stretch: 1; wrap: word-wrap; }
                 }
-                Text { text: root.confirm-body; color: Tokens.text-secondary; font-size: Tokens.font-body; wrap: word-wrap; }
+                Text { text: root.confirm-body; color: Tokens.text-secondary; font-size: Tokens.font-body; wrap: char-wrap; }
                 HorizontalLayout {
                     spacing: 10px; alignment: end;
                     PillButton { compact: true; label: "Keep going"; clicked => { root.show-confirm = false; } }
