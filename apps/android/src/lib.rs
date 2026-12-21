@@ -20,7 +20,7 @@ use transfer_core::pairing::{
 use transfer_core::progress::{ProgressSnapshot, TransferControl, TransferState};
 use transfer_core::protocol::{ControlMessage, read_frame_with_limit, write_frame};
 use transfer_core::store::TransferStore;
-use transfer_core::transfer::{recv_batch_after_offer, send_batch_quic};
+use transfer_core::transfer::{recv_batch_after_offer_controlled, send_batch_quic};
 use transfer_core::transport::{bind_client, bind_server};
 
 slint::include_modules!();
@@ -562,6 +562,7 @@ fn android_main(app: slint::android::AndroidApp) {
         let pairing_slot = Arc::clone(&active_pairing);
         let vis_rx = Arc::clone(&visibility_atomic);
         let conflict_rx = Arc::clone(&conflict_atomic);
+        let ctrls_rx = Arc::clone(&controls_map);
         let mdns_slot = Arc::clone(&mdns_handle);
         let svc_counter = Arc::clone(&active_transfers);
 
@@ -601,6 +602,7 @@ fn android_main(app: slint::android::AndroidApp) {
                 let name_conn = dev_name.clone();
                 let vis_conn = Arc::clone(&vis_rx);
                 let conflict_conn = Arc::clone(&conflict_rx);
+                let ctrls_conn = Arc::clone(&ctrls_rx);
                 let svc_conn = Arc::clone(&svc_counter);
 
                 tokio::spawn(async move {
@@ -750,16 +752,31 @@ fn android_main(app: slint::android::AndroidApp) {
                                 }
                             });
 
+                            let rx_control = TransferControl::new();
+                            if let Ok(mut map) = ctrls_conn.lock() {
+                                map.insert(transfer_id.clone(), rx_control.clone());
+                            }
                             let (ptx, mut prx) = mpsc::channel::<ProgressSnapshot>(16);
                             let weak_p = weak_conn.clone();
                             let peer_label = format!("{sender_name} ({peer_addr})");
+                            let rx_ctrl_p = rx_control.clone();
                             tokio::spawn(async move {
                                 while let Some(snap) = prx.recv().await {
                                     let w = weak_p.clone();
                                     let p = peer_label.clone();
+                                    let c = rx_ctrl_p.clone();
                                     let _ = slint::invoke_from_event_loop(move || {
                                         if let Some(ui) = w.upgrade() {
-                                            update_transfer_model(&ui, &snap, "Incoming transfer", &p, false);
+                                            if c.is_cancelled() {
+                                                let model = ui.get_transfers();
+                                                let kept: Vec<TransferItem> = (0..model.row_count())
+                                                    .filter_map(|i| model.row_data(i))
+                                                    .filter(|r| r.id != snap.transfer_id)
+                                                    .collect();
+                                                ui.set_transfers(ModelRc::from(Rc::new(VecModel::from(kept))));
+                                                return;
+                                            }
+                                            update_transfer_model(&ui, &snap, "Incoming transfer", &p, c.is_paused());
                                         }
                                     });
                                 }
@@ -773,7 +790,7 @@ fn android_main(app: slint::android::AndroidApp) {
                             } else {
                                 dest_conn.clone()
                             };
-                            match recv_batch_after_offer(
+                            match recv_batch_after_offer_controlled(
                                 &mut send,
                                 &mut recv,
                                 transfer_id,
@@ -786,6 +803,7 @@ fn android_main(app: slint::android::AndroidApp) {
                                 &store_conn,
                                 &cfg,
                                 &sender_name,
+                                &rx_control,
                                 Some(ptx),
                             )
                             .await

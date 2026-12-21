@@ -75,15 +75,34 @@ async fn wait_if_paused(control: &TransferControl) -> Result<()> {
     Ok(())
 }
 
-async fn wait_if_paused_sync<W: AsyncWrite + Unpin>(
+async fn wait_if_paused_sync<W: AsyncWrite + Unpin, R: tokio::io::AsyncRead + Unpin>(
     control: &TransferControl,
     send: &mut W,
+    recv: &mut R,
     transfer_id: &str,
+    max_frame_len: usize,
     reporter: &mut ProgressReporter,
     current_file: &str,
+    send_pause_frame: bool,
 ) -> Result<()> {
-    if control.is_paused() {
-        reporter.emit(TransferState::Paused, current_file, true);
+    if !control.is_paused() {
+        if control.is_cancelled() {
+            let _ = write_frame(
+                send,
+                &ControlMessage::Cancel {
+                    transfer_id: transfer_id.to_owned(),
+                    reason: "cancelled".into(),
+                },
+            )
+            .await;
+            let _ = send.flush().await;
+            return Err(CoreError::Cancelled);
+        }
+        return Ok(());
+    }
+
+    reporter.emit(TransferState::Paused, current_file, true);
+    if send_pause_frame {
         let _ = write_frame(
             send,
             &ControlMessage::Pause {
@@ -92,34 +111,63 @@ async fn wait_if_paused_sync<W: AsyncWrite + Unpin>(
         )
         .await;
         let _ = send.flush().await;
-        while control.is_paused() {
-            if control.is_cancelled() {
-                let _ = write_frame(
-                    send,
-                    &ControlMessage::Cancel {
-                        transfer_id: transfer_id.to_owned(),
-                        reason: "cancelled while paused".into(),
-                    },
-                )
-                .await;
-                return Err(CoreError::Cancelled);
+    }
+
+    'outer: loop {
+        let mut read_fut = Box::pin(read_frame_with_limit(recv, max_frame_len));
+        loop {
+            tokio::select! {
+                res = &mut read_fut => {
+                    match res {
+                        Ok(ControlMessage::Resume { .. }) => {
+                            control.resume();
+                            reporter.emit(TransferState::Transferring, current_file, true);
+                            return Ok(());
+                        }
+                        Ok(ControlMessage::Cancel { .. }) => {
+                            control.cancel();
+                            return Err(CoreError::Cancelled);
+                        }
+                        Ok(ControlMessage::Pause { .. }) => {
+                            continue 'outer;
+                        }
+                        Ok(other) => {
+                            return Err(CoreError::Protocol(format!(
+                                "unexpected frame while paused: {other:?}"
+                            )));
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {
+                    if control.is_cancelled() {
+                        let _ = write_frame(
+                            send,
+                            &ControlMessage::Cancel {
+                                transfer_id: transfer_id.to_owned(),
+                                reason: "cancelled while paused".into(),
+                            },
+                        )
+                        .await;
+                        let _ = send.flush().await;
+                        return Err(CoreError::Cancelled);
+                    }
+                    if !control.is_paused() {
+                        let _ = write_frame(
+                            send,
+                            &ControlMessage::Resume {
+                                transfer_id: transfer_id.to_owned(),
+                            },
+                        )
+                        .await;
+                        let _ = send.flush().await;
+                        reporter.emit(TransferState::Transferring, current_file, true);
+                        return Ok(());
+                    }
+                }
             }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
-        let _ = write_frame(
-            send,
-            &ControlMessage::Resume {
-                transfer_id: transfer_id.to_owned(),
-            },
-        )
-        .await;
-        let _ = send.flush().await;
-        reporter.emit(TransferState::Transferring, current_file, true);
     }
-    if control.is_cancelled() {
-        return Err(CoreError::Cancelled);
-    }
-    Ok(())
 }
 
 /// Send one or more files and/or folders over QUIC using paginated manifests.
@@ -340,7 +388,17 @@ where
         let mut chunk_index: u64 = 0;
 
         while offset < file_size {
-            wait_if_paused_sync(control, send, transfer_id, &mut reporter, &rel_display).await?;
+            wait_if_paused_sync(
+                control,
+                send,
+                recv,
+                transfer_id,
+                config.max_frame_payload_len,
+                &mut reporter,
+                &rel_display,
+                true,
+            )
+            .await?;
             let to_read = usize::try_from(file_size - offset)
                 .unwrap_or(chunk_size)
                 .min(chunk_size);
@@ -372,17 +430,41 @@ where
                     .await
                     .map_err(|e| CoreError::Transport(format!("stream flush failed: {e}")))?;
 
-                match read_frame_with_limit(recv, config.max_frame_payload_len).await? {
-                    ControlMessage::ChunkAck { ok: true, .. } => {}
-                    ControlMessage::ChunkAck { ok: false, .. } => {
-                        return Err(CoreError::IntegrityMismatch(format!(
-                            "peer rejected chunk {chunk_index} of {rel_display}"
-                        )));
-                    }
-                    other => {
-                        return Err(CoreError::Protocol(format!(
-                            "expected ChunkAck, got {other:?}"
-                        )));
+                loop {
+                    match read_frame_with_limit(recv, config.max_frame_payload_len).await? {
+                        ControlMessage::ChunkAck { ok: true, .. } => break,
+                        ControlMessage::ChunkAck { ok: false, .. } => {
+                            return Err(CoreError::IntegrityMismatch(format!(
+                                "peer rejected chunk {chunk_index} of {rel_display}"
+                            )));
+                        }
+                        ControlMessage::Pause { .. } => {
+                            control.pause();
+                            wait_if_paused_sync(
+                                control,
+                                send,
+                                recv,
+                                transfer_id,
+                                config.max_frame_payload_len,
+                                &mut reporter,
+                                &rel_display,
+                                false,
+                            )
+                            .await?;
+                        }
+                        ControlMessage::Resume { .. } => {
+                            control.resume();
+                            reporter.emit(TransferState::Transferring, &rel_display, true);
+                        }
+                        ControlMessage::Cancel { .. } => {
+                            control.cancel();
+                            return Err(CoreError::Cancelled);
+                        }
+                        other => {
+                            return Err(CoreError::Protocol(format!(
+                                "expected ChunkAck, got {other:?}"
+                            )));
+                        }
                     }
                 }
                 chunks_transferred += 1;
@@ -545,6 +627,48 @@ where
         store,
         config,
         peer_id,
+        None,
+        progress_tx,
+    )
+    .await
+}
+
+/// Same as `recv_batch_after_offer`, with bidirectional Pause/Resume/Cancel control.
+#[allow(clippy::too_many_arguments)]
+pub async fn recv_batch_after_offer_controlled<W, R>(
+    send: &mut W,
+    recv: &mut R,
+    transfer_id: String,
+    total_entries: u64,
+    total_files: u64,
+    total_dirs: u64,
+    total_bytes: u64,
+    chunk_size: u32,
+    dest_dir: &Path,
+    store: &TransferStore,
+    config: &EngineConfig,
+    peer_id: &str,
+    control: &TransferControl,
+    progress_tx: Option<mpsc::Sender<ProgressSnapshot>>,
+) -> Result<BatchSummary>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+    R: tokio::io::AsyncRead + Unpin,
+{
+    recv_batch_inner(
+        send,
+        recv,
+        transfer_id,
+        total_entries,
+        total_files,
+        total_dirs,
+        total_bytes,
+        chunk_size,
+        dest_dir,
+        store,
+        config,
+        peer_id,
+        Some(control),
         progress_tx,
     )
     .await
@@ -603,6 +727,7 @@ where
         store,
         config,
         peer_id,
+        None,
         progress_tx,
     )
     .await
@@ -622,6 +747,7 @@ async fn recv_batch_inner<W, R>(
     store: &TransferStore,
     config: &EngineConfig,
     peer_id: &str,
+    control: Option<&TransferControl>,
     progress_tx: Option<mpsc::Sender<ProgressSnapshot>>,
 ) -> Result<BatchSummary>
 where
@@ -851,15 +977,64 @@ where
                                     "chunk {chunk_index} mismatch in {rel_display}"
                                 )));
                             }
+                            if let Some(ctrl) = control {
+                                if ctrl.is_cancelled() {
+                                    let _ = write_frame(
+                                        send,
+                                        &ControlMessage::Cancel {
+                                            transfer_id: transfer_id.clone(),
+                                            reason: "cancelled by receiver".into(),
+                                        },
+                                    )
+                                    .await;
+                                    let _ = send.flush().await;
+                                    store.set_state(&transfer_id, "cancelled")?;
+                                    return Err(CoreError::Cancelled);
+                                }
+                                if ctrl.is_paused() {
+                                    wait_if_paused_sync(
+                                        ctrl,
+                                        send,
+                                        recv,
+                                        &transfer_id,
+                                        config.max_frame_payload_len,
+                                        &mut reporter,
+                                        &rel_display,
+                                        true,
+                                    )
+                                    .await?;
+                                }
+                            }
                         }
                         ControlMessage::FileFinalize { file_blake3, .. } => break file_blake3,
                         ControlMessage::Pause { .. } => {
-                            reporter.emit(TransferState::Paused, &rel_display, true);
+                            if let Some(ctrl) = control {
+                                ctrl.pause();
+                                wait_if_paused_sync(
+                                    ctrl,
+                                    send,
+                                    recv,
+                                    &transfer_id,
+                                    config.max_frame_payload_len,
+                                    &mut reporter,
+                                    &rel_display,
+                                    false,
+                                )
+                                .await?;
+                            } else {
+                                reporter.emit(TransferState::Paused, &rel_display, true);
+                            }
                         }
                         ControlMessage::Resume { .. } => {
+                            if let Some(ctrl) = control {
+                                ctrl.resume();
+                            }
                             reporter.emit(TransferState::Transferring, &rel_display, true);
                         }
                         ControlMessage::Cancel { .. } => {
+                            if let Some(ctrl) = control {
+                                ctrl.cancel();
+                            }
                             store.set_state(&transfer_id, "cancelled")?;
                             return Err(CoreError::Cancelled);
                         }
