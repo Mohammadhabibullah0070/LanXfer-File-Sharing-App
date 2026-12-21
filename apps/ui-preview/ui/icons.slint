@@ -1,5 +1,6 @@
 // Crisp vector icon set (24×24 viewbox, zero font/emoji dependencies).
-// Renders identically at any DPI on Windows, macOS, Linux, Android, and iOS.
+// Uses simple M/L/H/V/C/Z commands with fill: transparent for identical rendering
+// across FemtoVG, Skia, Software renderer, Windows, and Android.
 
 export component Icon inherits Rectangle {
     in property <string> name: "file";
@@ -14,143 +15,224 @@ export component Icon inherits Rectangle {
     if root.name == "home": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z";
+        commands: "M3 10.5 L12 3 L21 10.5 L21 20 L15 20 L15 14 L9 14 L9 20 L3 20 Z";
     }
 
     // Send / Upload arrow
     if root.name == "send": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M12 19V5M5 12l7-7 7 7";
+        commands: "M12 19 L12 5 M5 12 L12 5 L19 12";
     }
 
     // Receive / Download arrow
     if root.name == "incoming": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M12 5v14M19 12l-7 7-7-7";
+        commands: "M12 5 L12 19 M19 12 L12 19 L5 12";
     }
 
     // Swap / Transfers
     if root.name == "swap": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M7 16l-4-4 4-4M3 12h18M17 8l4 4-4 4";
+        commands: "M7 16 L3 12 L7 8 M3 12 L21 12 M17 8 L21 12 L17 16";
     }
 
-    // Refresh (replaces missing ↻ glyph)
+    // Refresh (circular arrows using explicit cubic bezier)
     if root.name == "refresh": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5";
+        commands: "M20 12 C20 16.4 16.4 20 12 20 C7.6 20 4 16.4 4 12 C4 7.6 7.6 4 12 4 C15 4 17.6 5.6 19 8 M20 3 L20 8 L15 8";
     }
 
-    // History / Clock
+    // History / Clock (explicit cubic circle + hands)
     if root.name == "history": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2";
+        commands: "M12 3 C17 3 21 7 21 12 C21 17 17 21 12 21 C7 21 3 17 3 12 C3 7 7 3 12 3 Z M12 7 L12 12 L16 14";
     }
 
     // QR / Pair
     if root.name == "qr": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h3v3h-3zM19 14h1v6h-6v-1";
+        commands: "M4 4 L10 4 L10 10 L4 10 Z M14 4 L20 4 L20 10 L14 10 Z M4 14 L10 14 L10 20 L4 20 Z M14 14 L17 14 L17 17 L14 17 Z M19 14 L20 14 L20 20 L14 20";
     }
 
-    // Settings / Sliders
+    // Settings / Sliders (horizontal tracks + vertical knobs)
     if root.name == "settings": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M4 6h16M4 12h16M4 18h16M9 4v4M15 10v4M10 16v4";
+        commands: "M4 6 L20 6 M4 12 L20 12 M4 18 L20 18 M9 4 L9 8 M15 10 L15 14 M10 16 L10 20";
     }
 
     // Gallery / Grid
     if root.name == "gallery": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z";
+        commands: "M4 4 L10.5 4 L10.5 10.5 L4 10.5 Z M13.5 4 L20 4 L20 10.5 L13.5 10.5 Z M4 13.5 L10.5 13.5 L10.5 20 L4 20 Z M13.5 13.5 L20 13.5 L20 20 L13.5 20 Z";
     }
 
     // File
     if root.name == "file": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4";
+        commands: "M14 3 L6 3 L6 21 L18 21 L18 7 Z M14 3 L14 7 L18 7 M9 13 L15 13 M9 17 L13 17";
     }
 
     // Folder
     if root.name == "folder": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z";
+        commands: "M3 6 L9 6 L11 8 L21 8 L21 19 L3 19 Z";
     }
 
-    // Phone (Android / iOS)
+    // Phone
     if root.name == "phone": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM11 18h2";
+        commands: "M6 3 L18 3 L18 21 L6 21 Z M10 18 L14 18";
     }
 
-    // Laptop (Windows / macOS)
+    // Laptop
     if root.name == "laptop": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M5 5h14a1 1 0 0 1 1 1v9H4V6a1 1 0 0 1 1-1zM2 18h20";
+        commands: "M4 5 L20 5 L20 15 L4 15 Z M2 18 L22 18";
     }
 
-    // Desktop monitor (replaces missing 🖥 glyph!)
+    // Desktop monitor
     if root.name == "desktop": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M4 4h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8 20h8M12 16v4";
+        commands: "M3 4 L21 4 L21 15 L3 15 Z M8 20 L16 20 M12 15 L12 20";
     }
 
     // Check
     if root.name == "check": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.tint; stroke-width: 2.3px; stroke-line-cap: round; stroke-line-join: round;
+        commands: "M5 13 L10 18 L19 7";
+    }
+
+    // Close / X
+    if root.name == "close": Path {
+        width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2.2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M5 13l4 4L19 7";
+        commands: "M6 6 L18 18 M18 6 L6 18";
+    }
+
+    // Pause
+    if root.name == "pause": Path {
+        width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.tint; stroke-width: 2.4px; stroke-line-cap: round; stroke-line-join: round;
+        commands: "M9 5 L9 19 M15 5 L15 19";
+    }
+
+    // Play / Resume
+    if root.name == "play": Path {
+        width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: root.tint;
+        stroke: root.tint; stroke-width: 1.5px; stroke-line-join: round;
+        commands: "M7 5 L19 12 L7 19 Z";
     }
 
     // Warning triangle
     if root.name == "warn": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M12 4l9 16H3zM12 10v4M12 17h0.01";
+        commands: "M12 4 L21 20 L3 20 Z M12 10 L12 14 M12 17 L12 17.5";
+    }
+
+    // Shield / Security
+    if root.name == "shield": Path {
+        width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
+        commands: "M12 3 L20 6 L20 12 C20 16.5 16.5 19.8 12 21 C7.5 19.8 4 16.5 4 12 L4 6 Z M12 8 L12 13 M12 16 L12 16.5";
+    }
+
+    // Lock
+    if root.name == "lock": Path {
+        width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
+        commands: "M5 11 L19 11 L19 20 L5 20 Z M8 11 L8 7 C8 4.8 9.8 3 12 3 C14.2 3 16 4.8 16 7 L16 11";
+    }
+
+    // Dot (new device / neutral)
+    if root.name == "dot": Rectangle {
+        x: (parent.width - 7px) / 2;
+        y: (parent.height - 7px) / 2;
+        width: 7px; height: 7px;
+        border-radius: 4px;
+        background: root.tint;
     }
 
     // Sun (light theme)
     if root.name == "sun": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41";
+        commands: "M12 8 C14.2 8 16 9.8 16 12 C16 14.2 14.2 16 12 16 C9.8 16 8 14.2 8 12 C8 9.8 9.8 8 12 8 Z M12 2 L12 4 M12 20 L12 22 M4.9 4.9 L6.3 6.3 M17.7 17.7 L19.1 19.1 M2 12 L4 12 M20 12 L22 12 M4.9 19.1 L6.3 17.7 M17.7 6.3 L19.1 4.9";
     }
 
     // Moon (dark theme)
     if root.name == "moon": Path {
         width: parent.width; height: parent.height;
         viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
         stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
-        commands: "M20 14.5A8.5 8.5 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z";
+        commands: "M20 14.5 C18.8 15 17.4 15.2 16 15.2 C11.4 15.2 7.8 11.6 7.8 7 C7.8 5.6 8 4.2 8.5 3 C5.3 4.3 3 7.5 3 11.2 C3 16.1 6.9 20 11.8 20 C15.5 20 18.7 17.7 20 14.5 Z";
+    }
+
+    // Eye / Visible
+    if root.name == "eye": Path {
+        width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: 24; viewbox-height: 24;
+        fill: transparent;
+        stroke: root.tint; stroke-width: 2px; stroke-line-cap: round; stroke-line-join: round;
+        commands: "M2 12 C5 7 8.5 5 12 5 C15.5 5 19 7 22 12 C19 17 15.5 19 12 19 C8.5 19 5 17 2 12 Z M12 9 C13.7 9 15 10.3 15 12 C15 13.7 13.7 15 12 15 C10.3 15 9 13.7 9 12 C9 10.3 10.3 9 12 9 Z";
     }
 }

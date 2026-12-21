@@ -100,11 +100,95 @@ fn main() -> Result<()> {
             }
         });
     }
+    let toast_timer = Rc::new(slint::Timer::default());
+    let show_toast = {
+        let weak = ui.as_weak();
+        let timer = Rc::clone(&toast_timer);
+        move |msg: String| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_toast_text(msg.into());
+                let weak_clear = weak.clone();
+                timer.start(
+                    slint::TimerMode::SingleShot,
+                    std::time::Duration::from_secs(3),
+                    move || {
+                        if let Some(ui) = weak_clear.upgrade() {
+                            ui.set_toast_text("".into());
+                        }
+                    },
+                );
+            }
+        }
+    };
+
     {
         let weak = ui.as_weak();
+        let toast = show_toast.clone();
+        ui.on_cycle_visibility(move || {
+            if let Some(ui) = weak.upgrade() {
+                let next = (ui.get_visibility_index() + 1) % 3;
+                ui.set_visibility_index(next);
+                let label = match next {
+                    0 => "Visible to everyone nearby",
+                    1 => "Visible to trusted devices only",
+                    _ => "Hidden from nearby devices",
+                };
+                toast(label.to_owned());
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let toast = show_toast.clone();
         ui.on_transfer_action(move |id, action| {
             if let Some(ui) = weak.upgrade() {
-                ui.set_toast_text(format!("Transfer {id}: {action} (mock).").into());
+                let model = ui.get_transfers();
+                let mut human_title = "transfer".to_owned();
+                for i in 0..slint::Model::row_count(&model) {
+                    if let Some(mut item) = slint::Model::row_data(&model, i)
+                        && item.id == id
+                    {
+                        human_title = item.title.to_string();
+                        match action.as_str() {
+                            "pause" => {
+                                item.state = "paused".into();
+                                item.state_label = "Paused".into();
+                                item.state_icon = "pause".into();
+                                item.speed_label = "Paused".into();
+                                item.eta_label = "—".into();
+                                slint::Model::set_row_data(&model, i, item);
+                            }
+                            "resume" => {
+                                item.state = "transferring".into();
+                                item.state_label = "Transferring".into();
+                                item.state_icon = "send".into();
+                                item.speed_label = "84.2 MB/s".into();
+                                item.eta_label = "22s left".into();
+                                slint::Model::set_row_data(&model, i, item);
+                            }
+                            "cancel" => {
+                                item.state = "cancelled".into();
+                                item.state_label = "Cancelled".into();
+                                item.state_icon = "close".into();
+                                item.speed_label = "Cancelled".into();
+                                item.eta_label = "—".into();
+                                slint::Model::set_row_data(&model, i, item);
+                            }
+                            _ => {}
+                        }
+                        break;
+                    }
+                }
+                let msg = match action.as_str() {
+                    "pause" => format!("Paused {human_title}"),
+                    "resume" => format!("Resumed {human_title}"),
+                    "cancel" => format!("Cancelled {human_title}"),
+                    "repair" => format!("Re-pair approved for {human_title}"),
+                    "retry" => format!("Retrying {human_title}"),
+                    _ => format!("Updated {human_title}"),
+                };
+                toast(msg);
             }
         });
     }

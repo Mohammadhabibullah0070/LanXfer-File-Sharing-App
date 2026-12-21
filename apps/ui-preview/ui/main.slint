@@ -67,8 +67,15 @@ export component MainWindow inherits Window {
     callback open-location(string /* id */);
     callback change-save-location();
     callback finish-first-run(string /* device-name */);
+    in-out property <bool> show-confirm: false;
+    in-out property <string> confirm-title: "";
+    in-out property <string> confirm-body: "";
+    in-out property <string> confirm-action-label: "Confirm";
+    in-out property <string> pending-confirm-id: "";
+    in-out property <string> pending-confirm-kind: ""; // "cancel" | "repair"
     callback copy-qr-clicked();
     callback dismiss-toast();
+    callback cycle-visibility();
 
     VerticalLayout {
         x: 0px;
@@ -145,18 +152,27 @@ export component MainWindow inherits Window {
                     Rectangle { vertical-stretch: 1; }
 
                     WarmCard {
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.cycle-visibility(); }
+                        }
                         VerticalLayout {
                             padding: 12px;
-                            spacing: 4px;
+                            spacing: 6px;
                             HorizontalLayout {
                                 spacing: 6px;
-                                StatusBadge { icon: "●"; label: "Visible nearby"; tone: "success"; }
+                                StatusBadge {
+                                    icon: root.visibility-index == 2 ? "lock" : "eye";
+                                    label: root.visibility-index == 0 ? "Everyone nearby"
+                                        : root.visibility-index == 1 ? "Trusted only" : "Hidden";
+                                    tone: root.visibility-index == 0 ? "success"
+                                        : root.visibility-index == 1 ? "accent" : "warning";
+                                }
                             }
                             Text {
-                                text: root.device-name;
-                                color: Tokens.text-primary;
-                                font-size: Tokens.font-small;
-                                font-weight: 600;
+                                text: root.device-name + "  •  Click to change";
+                                color: Tokens.text-muted;
+                                font-size: Tokens.font-caption;
                                 overflow: elide;
                             }
                         }
@@ -218,33 +234,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                if root.toast-text != "": Rectangle {
-                    border-radius: Tokens.r-inner;
-                    background: Tokens.accent-soft;
-                    border-width: 1px;
-                    border-color: Tokens.accent.with-alpha(0.4);
-                    HorizontalLayout {
-                        padding-left: 14px;
-                        padding-right: 10px;
-                        padding-top: 8px;
-                        padding-bottom: 8px;
-                        spacing: 8px;
-                        Text {
-                            text: root.toast-text;
-                            color: Tokens.text-primary;
-                            font-size: Tokens.font-small;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                            wrap: word-wrap;
-                        }
-                        PillButton {
-                            compact: true;
-                            variant: "ghost";
-                            label: "OK";
-                            clicked => { root.dismiss-toast(); }
-                        }
-                    }
-                }
+                // Floating toast rendered as overlay below (no layout shift!)
 
                 // ═══ SCREEN 0: HOME ═════════════════════════════════════════
                 if root.active-screen == 0: VerticalLayout {
@@ -344,7 +334,7 @@ export component MainWindow inherits Window {
                     }
 
                     if root.discovery-state == "blocked": ErrorBanner {
-                        icon: "⚠";
+                        icon: "warn";
                         title: "Your network may be hiding nearby devices";
                         what-happened: "Some public, office, or guest Wi-Fi networks stop devices from finding each other automatically.";
                         what-to-do: "Connect directly using a QR code or 6-digit PIN instead.";
@@ -391,8 +381,8 @@ export component MainWindow inherits Window {
                                             alignment: start;
                                             Text { text: peer.platform-label; color: Tokens.text-muted; font-size: Tokens.font-caption; vertical-alignment: center; }
                                             StatusBadge {
-                                                icon: peer.trust-state == "trusted" ? "✓"
-                                                    : peer.trust-state == "key_changed" ? "⚠" : "•";
+                                                icon: peer.trust-state == "trusted" ? "check"
+                                                    : peer.trust-state == "key_changed" ? "warn" : "dot";
                                                 label: peer.trust-label;
                                                 tone: peer.trust-state == "trusted" ? "success"
                                                     : peer.trust-state == "key_changed" ? "danger" : "neutral";
@@ -427,7 +417,7 @@ export component MainWindow inherits Window {
                             HorizontalLayout {
                                 alignment: space-between;
                                 Text { text: "Selected items"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
-                                StatusBadge { icon: "📄"; label: root.selection-summary; tone: "accent"; }
+                                StatusBadge { icon: "file"; label: root.selection-summary; tone: "accent"; }
                             }
                             HorizontalLayout {
                                 spacing: 10px;
@@ -466,8 +456,14 @@ export component MainWindow inherits Window {
                             alignment: space-between;
                             VerticalLayout {
                                 spacing: 2px;
+                                horizontal-stretch: 1;
                                 Text { text: "Sending to"; color: Tokens.text-muted; font-size: Tokens.font-caption; font-weight: 600; }
                                 Text { text: root.selected-peer-name; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; overflow: elide; }
+                            }
+                            PillButton {
+                                compact: true;
+                                label: "Change";
+                                clicked => { root.active-screen = 0; }
                             }
                             PillButton {
                                 variant: "primary";
@@ -506,16 +502,20 @@ export component MainWindow inherits Window {
                                     spacing: 12px;
                                     Rectangle {
                                         width: 48px; height: 48px; border-radius: 14px; background: Tokens.accent-soft;
-                                        Text { text: "📱"; accessible-role: none; font-size: 22px; horizontal-alignment: center; vertical-alignment: center; }
+                                        Icon { name: "phone"; size: 22px; tint: Tokens.accent; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
                                     }
                                     VerticalLayout {
                                         alignment: center; spacing: 4px;
                                         Text { text: root.incoming-sender; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
-                                        StatusBadge { icon: "✓"; label: root.incoming-trust-label; tone: root.incoming-trust == "trusted" ? "success" : "neutral"; }
+                                        StatusBadge { icon: "check"; label: root.incoming-trust-label; tone: root.incoming-trust == "trusted" ? "success" : "neutral"; }
                                     }
                                 }
                                 Text { text: root.incoming-summary; color: Tokens.text-secondary; font-size: Tokens.font-body; }
-                                Text { text: "Save to: " + root.save-location; color: Tokens.text-muted; font-size: Tokens.font-small; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Save to: " + root.save-location; color: Tokens.text-muted; font-size: Tokens.font-small; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                    PillButton { compact: true; icon: "folder"; label: "Change folder"; clicked => { root.change-save-location(); } }
+                                }
                             }
                         }
 
@@ -638,13 +638,24 @@ export component MainWindow inherits Window {
                     for tx in root.transfers: VerticalLayout {
                         padding-bottom: 12px;
                         if tx.error-what != "": ErrorBanner {
-                            icon: tx.is-serious-error ? "🛑" : "⚠";
+                            icon: tx.is-serious-error ? "shield" : "warn";
                             title: tx.title + " — " + tx.state-label;
                             what-happened: tx.error-what;
                             what-to-do: tx.error-next;
                             serious: tx.is-serious-error;
                             action-label: tx.is-serious-error ? "Re-pair" : "Retry";
-                            action-clicked => { root.transfer-action(tx.id, "retry"); }
+                            action-clicked => {
+                                if (tx.is-serious-error) {
+                                    root.pending-confirm-id = tx.id;
+                                    root.pending-confirm-kind = "repair";
+                                    root.confirm-title = "Verify device before re-pairing";
+                                    root.confirm-body = "Only re-pair if you confirmed in person that " + tx.title + " reinstalled LanXfer.";
+                                    root.confirm-action-label = "I verified — Re-pair";
+                                    root.show-confirm = true;
+                                } else {
+                                    root.transfer-action(tx.id, "retry");
+                                }
+                            }
                         }
                         if tx.error-what == "": WarmCard {
                             VerticalLayout {
@@ -680,12 +691,29 @@ export component MainWindow inherits Window {
                                     Text { text: tx.files-label + " • " + tx.bytes-label; color: Tokens.text-secondary; font-size: Tokens.font-small; }
                                     Text { text: tx.speed-label + " • " + tx.eta-label; color: Tokens.text-muted; font-size: Tokens.font-small; }
                                 }
-                                if tx.state == "transferring" || tx.state == "paused" || tx.state == "resuming": HorizontalLayout {
-                                    spacing: 8px;
-                                    alignment: start;
-                                    if tx.state != "paused": PillButton { compact: true; label: "Pause"; clicked => { root.transfer-action(tx.id, "pause"); } }
-                                    if tx.state == "paused": PillButton { compact: true; variant: "primary"; label: "Resume"; clicked => { root.transfer-action(tx.id, "resume"); } }
-                                    PillButton { compact: true; variant: "danger"; label: "Cancel"; clicked => { root.transfer-action(tx.id, "cancel"); } }
+                                if tx.state == "transferring" || tx.state == "paused" || tx.state == "resuming": VerticalLayout {
+                                    spacing: 10px;
+                                    Rectangle { height: 1px; background: Tokens.border; }
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        alignment: end;
+                                        if tx.state != "paused": PillButton { compact: true; icon: "pause"; label: "Pause"; clicked => { root.transfer-action(tx.id, "pause"); } }
+                                        if tx.state == "paused": PillButton { compact: true; variant: "primary"; icon: "play"; label: "Resume"; clicked => { root.transfer-action(tx.id, "resume"); } }
+                                        PillButton {
+                                            compact: true;
+                                            variant: "danger";
+                                            icon: "close";
+                                            label: "Cancel";
+                                            clicked => {
+                                                root.pending-confirm-id = tx.id;
+                                                root.pending-confirm-kind = "cancel";
+                                                root.confirm-title = "Cancel this transfer?";
+                                                root.confirm-body = "Progress for \"" + tx.title + "\" will stop. You can retry later.";
+                                                root.confirm-action-label = "Cancel transfer";
+                                                root.show-confirm = true;
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -864,17 +892,17 @@ export component MainWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 8px;
                                     alignment: start;
-                                    StatusBadge { icon: "✓"; label: "Trusted"; tone: "success"; }
-                                    StatusBadge { icon: "↑"; label: "Sending"; tone: "accent"; }
-                                    StatusBadge { icon: "❚❚"; label: "Paused"; tone: "warning"; }
-                                    StatusBadge { icon: "⚠"; label: "Key changed"; tone: "danger"; }
-                                    StatusBadge { icon: "•"; label: "New device"; tone: "neutral"; }
+                                    StatusBadge { icon: "check"; label: "Trusted"; tone: "success"; }
+                                    StatusBadge { icon: "send"; label: "Sending"; tone: "accent"; }
+                                    StatusBadge { icon: "pause"; label: "Paused"; tone: "warning"; }
+                                    StatusBadge { icon: "warn"; label: "Key changed"; tone: "danger"; }
+                                    StatusBadge { icon: "dot"; label: "New device"; tone: "neutral"; }
                                 }
                             }
                         }
 
                         ErrorBanner {
-                            icon: "🛑";
+                            icon: "shield";
                             title: "Security warning: this device's identity changed";
                             what-happened: "Office Laptop presented a different key than the one you trusted last week. This can happen after reinstalling the app, or if someone else is pretending to be that device.";
                             what-to-do: "Don't send sensitive files until you verify the device in person and re-pair.";
@@ -883,7 +911,7 @@ export component MainWindow inherits Window {
                         }
 
                         ErrorBanner {
-                            icon: "💾";
+                            icon: "file";
                             title: "Not enough storage space";
                             what-happened: "There isn't enough free space in Downloads/LanXfer to save this 1.0 TB folder.";
                             what-to-do: "Free up space or choose a different drive.";
@@ -891,7 +919,7 @@ export component MainWindow inherits Window {
                         }
 
                         ErrorBanner {
-                            icon: "🔒";
+                            icon: "lock";
                             title: "Permission needed";
                             what-happened: "LanXfer couldn't open the folder you selected.";
                             what-to-do: "Allow folder access in your system settings and try again.";
@@ -899,7 +927,7 @@ export component MainWindow inherits Window {
                         }
 
                         ErrorBanner {
-                            icon: "⚠";
+                            icon: "warn";
                             title: "File check failed";
                             what-happened: "vacation_4k.mp4 arrived damaged, so it wasn't saved over your files.";
                             what-to-do: "Tap Retry to send it again safely.";
@@ -924,6 +952,118 @@ export component MainWindow inherits Window {
                 BottomNavItem { icon: "swap"; label: "Transfers"; active: root.active-screen == 4; clicked => { root.active-screen = 4; } }
                 BottomNavItem { icon: "history"; label: "History"; active: root.active-screen == 5; clicked => { root.active-screen = 5; } }
                 BottomNavItem { icon: "settings"; label: "More"; active: root.active-screen == 6; clicked => { root.active-screen = 6; } }
+            }
+        }
+    }
+
+    // ─── Floating Toast Overlay (bottom-right, zero layout shift) ─────────
+    if root.toast-text != "": Rectangle {
+        x: root.width - self.width - 24px;
+        y: root.height - self.height - 24px;
+        width: Math.min(380px, root.width - 48px);
+        height: 46px;
+        border-radius: Tokens.r-pill;
+        background: Tokens.surface;
+        border-width: 1px;
+        border-color: Tokens.accent;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: #00000044;
+
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 10px;
+            spacing: 10px;
+            Icon { name: "check"; size: 15px; tint: Tokens.accent; y: (parent.height - self.height) / 2; }
+            Text {
+                text: root.toast-text;
+                color: Tokens.text-primary;
+                font-size: Tokens.font-small;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            PillButton {
+                compact: true;
+                variant: "ghost";
+                icon: "close";
+                label: "";
+                min-width: 32px;
+                clicked => { root.dismiss-toast(); }
+            }
+        }
+    }
+
+    // ─── Confirmation Guard Modal (Cancel / Re-pair) ──────────────────────
+    if root.show-confirm: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: #00000088;
+
+        TouchArea { clicked => { root.show-confirm = false; } }
+
+        WarmCard {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: Math.min(440px, parent.width - 36px);
+            emphasized: root.pending-confirm-kind == "repair";
+
+            TouchArea {} // block clicks from dismissing card
+
+            VerticalLayout {
+                padding: 24px;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Icon {
+                        name: root.pending-confirm-kind == "repair" ? "shield" : "warn";
+                        size: 24px;
+                        tint: Tokens.danger;
+                        y: 2px;
+                    }
+                    Text {
+                        text: root.confirm-title;
+                        color: Tokens.text-primary;
+                        font-size: Tokens.font-heading;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        wrap: word-wrap;
+                    }
+                }
+
+                Text {
+                    text: root.confirm-body;
+                    color: Tokens.text-secondary;
+                    font-size: Tokens.font-body;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    PillButton {
+                        compact: true;
+                        label: "Keep going";
+                        clicked => { root.show-confirm = false; }
+                    }
+                    PillButton {
+                        compact: true;
+                        variant: "danger";
+                        label: root.confirm-action-label;
+                        clicked => {
+                            root.show-confirm = false;
+                            if (root.pending-confirm-kind == "cancel") {
+                                root.transfer-action(root.pending-confirm-id, "cancel");
+                            } else {
+                                root.transfer-action(root.pending-confirm-id, "repair");
+                            }
+                        }
+                    }
+                }
             }
         }
     }

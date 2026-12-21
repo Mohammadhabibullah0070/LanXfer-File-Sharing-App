@@ -86,16 +86,15 @@ export component StatusBadge inherits Rectangle {
         spacing: 6px;
         alignment: center;
 
-        Text {
-            text: root.icon;
-            accessible-role: none;
-            font-size: Tokens.font-caption;
-            color: root.tone == "success" ? Tokens.success
+        Icon {
+            name: root.icon;
+            size: 13px;
+            tint: root.tone == "success" ? Tokens.success
                 : root.tone == "warning" ? Tokens.warning
                 : root.tone == "danger" ? Tokens.danger
                 : root.tone == "accent" ? Tokens.accent
                 : Tokens.text-secondary;
-            vertical-alignment: center;
+            y: (parent.height - self.height) / 2;
         }
         Text {
             text: root.label;
@@ -341,12 +340,11 @@ export component ErrorBanner inherits Rectangle {
         padding: Tokens.sp-lg;
         spacing: Tokens.sp-md;
 
-        Text {
-            text: root.icon;
-            accessible-role: none;
-            font-size: 22px;
-            color: root.serious ? Tokens.danger : Tokens.warning;
-            vertical-alignment: top;
+        Icon {
+            name: root.icon;
+            size: 22px;
+            tint: root.serious ? Tokens.danger : Tokens.warning;
+            y: 2px;
         }
         VerticalLayout {
             spacing: 4px;
