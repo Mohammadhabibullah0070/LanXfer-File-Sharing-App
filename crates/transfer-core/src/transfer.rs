@@ -963,16 +963,16 @@ where
                                     reporter.bytes_done.saturating_add(u64::from(length));
                                 reporter.emit(TransferState::Transferring, &rel_display, false);
                             }
-                            write_frame(
-                                send,
-                                &ControlMessage::ChunkAck {
-                                    transfer_id: transfer_id.clone(),
-                                    chunk_index,
-                                    ok,
-                                },
-                            )
-                            .await?;
                             if !ok {
+                                write_frame(
+                                    send,
+                                    &ControlMessage::ChunkAck {
+                                        transfer_id: transfer_id.clone(),
+                                        chunk_index,
+                                        ok: false,
+                                    },
+                                )
+                                .await?;
                                 return Err(CoreError::IntegrityMismatch(format!(
                                     "chunk {chunk_index} mismatch in {rel_display}"
                                 )));
@@ -992,6 +992,9 @@ where
                                     return Err(CoreError::Cancelled);
                                 }
                                 if ctrl.is_paused() {
+                                    // Send Pause and wait BEFORE sending ChunkAck so the sender
+                                    // stays parked in its ChunkAck loop and never sends Chunk N+1
+                                    // while the receiver is paused.
                                     wait_if_paused_sync(
                                         ctrl,
                                         send,
@@ -1005,6 +1008,16 @@ where
                                     .await?;
                                 }
                             }
+                            write_frame(
+                                send,
+                                &ControlMessage::ChunkAck {
+                                    transfer_id: transfer_id.clone(),
+                                    chunk_index,
+                                    ok: true,
+                                },
+                            )
+                            .await?;
+                            let _ = send.flush().await;
                         }
                         ControlMessage::FileFinalize { file_blake3, .. } => break file_blake3,
                         ControlMessage::Pause { .. } => {
