@@ -1,5 +1,6 @@
 import { AboutSlint, ComboBox, LineEdit, ListView, ScrollView } from "std-widgets.slint";
 import { Tokens } from "tokens.slint";
+import { Icon } from "icons.slint";
 import {
     BottomNavItem,
     ErrorBanner,
@@ -111,14 +112,12 @@ export component MainWindow inherits Window {
                             height: 38px;
                             border-radius: 12px;
                             background: Tokens.accent;
-                            Text {
-                                text: "⇄";
-                                accessible-role: none;
-                                color: Tokens.on-accent;
-                                font-size: 18px;
-                                font-weight: 700;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                            Icon {
+                                name: "swap";
+                                size: 20px;
+                                tint: Tokens.on-accent;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
                             }
                         }
                         VerticalLayout {
@@ -129,19 +128,19 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    SidebarNavItem { icon: "⌂"; label: "Home"; active: root.active-screen == 0; clicked => { root.active-screen = 0; } }
-                    SidebarNavItem { icon: "↑"; label: "Send"; active: root.active-screen == 1; clicked => { root.active-screen = 1; } }
-                    SidebarNavItem { icon: "↓"; label: "Incoming"; badge-count: root.has-incoming ? 1 : 0; active: root.active-screen == 2; clicked => { root.active-screen = 2; } }
-                    SidebarNavItem { icon: "⊞"; label: "Pair"; active: root.active-screen == 3; clicked => { root.active-screen = 3; } }
-                    SidebarNavItem { icon: "⇄"; label: "Transfers"; badge-count: root.transfers.length; active: root.active-screen == 4; clicked => { root.active-screen = 4; } }
-                    SidebarNavItem { icon: "↺"; label: "History"; active: root.active-screen == 5; clicked => { root.active-screen = 5; } }
+                    SidebarNavItem { icon: "home"; label: "Home"; active: root.active-screen == 0; clicked => { root.active-screen = 0; } }
+                    SidebarNavItem { icon: "send"; label: "Send"; active: root.active-screen == 1; clicked => { root.active-screen = 1; } }
+                    SidebarNavItem { icon: "incoming"; label: "Incoming"; badge-count: root.has-incoming ? 1 : 0; active: root.active-screen == 2; clicked => { root.active-screen = 2; } }
+                    SidebarNavItem { icon: "qr"; label: "Pair"; active: root.active-screen == 3; clicked => { root.active-screen = 3; } }
+                    SidebarNavItem { icon: "swap"; label: "Transfers"; badge-count: root.transfers.length; active: root.active-screen == 4; clicked => { root.active-screen = 4; } }
+                    SidebarNavItem { icon: "history"; label: "History"; active: root.active-screen == 5; clicked => { root.active-screen = 5; } }
 
                     Rectangle { height: 8px; }
                     Rectangle { height: 1px; background: Tokens.border; }
                     Rectangle { height: 8px; }
 
-                    SidebarNavItem { icon: "⚙"; label: "Settings"; active: root.active-screen == 6; clicked => { root.active-screen = 6; } }
-                    SidebarNavItem { icon: "❖"; label: "State Gallery"; active: root.active-screen == 8; clicked => { root.active-screen = 8; } }
+                    SidebarNavItem { icon: "settings"; label: "Settings"; active: root.active-screen == 6; clicked => { root.active-screen = 6; } }
+                    SidebarNavItem { icon: "gallery"; label: "State Gallery"; active: root.active-screen == 8; clicked => { root.active-screen = 8; } }
 
                     Rectangle { vertical-stretch: 1; }
 
@@ -212,7 +211,7 @@ export component MainWindow inherits Window {
                         }
                         PillButton {
                             compact: true;
-                            icon: Tokens.dark ? "☀" : "☾";
+                            icon: Tokens.dark ? "sun" : "moon";
                             label: Tokens.dark ? "Light" : "Dark";
                             clicked => { Tokens.dark = !Tokens.dark; }
                         }
@@ -266,7 +265,7 @@ export component MainWindow inherits Window {
                                 spacing: 14px;
                                 Rectangle {
                                     width: 48px; height: 48px; border-radius: 14px; background: Tokens.accent-soft;
-                                    Text { text: "📄"; accessible-role: none; font-size: 22px; horizontal-alignment: center; vertical-alignment: center; }
+                                    Icon { name: "file"; size: 22px; tint: Tokens.accent; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
                                 }
                                 VerticalLayout {
                                     alignment: center; spacing: 2px;
@@ -287,7 +286,7 @@ export component MainWindow inherits Window {
                                 spacing: 14px;
                                 Rectangle {
                                     width: 48px; height: 48px; border-radius: 14px; background: Tokens.accent-soft;
-                                    Text { text: "📁"; accessible-role: none; font-size: 22px; horizontal-alignment: center; vertical-alignment: center; }
+                                    Icon { name: "folder"; size: 22px; tint: Tokens.accent; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
                                 }
                                 VerticalLayout {
                                     alignment: center; spacing: 2px;
@@ -310,7 +309,7 @@ export component MainWindow inherits Window {
                         }
                         PillButton {
                             compact: true;
-                            icon: "↻";
+                            icon: "refresh";
                             label: "Search again";
                             clicked => { root.search-again-clicked(); }
                         }
@@ -367,12 +366,12 @@ export component MainWindow inherits Window {
                                     Rectangle {
                                         width: 44px; height: 44px; border-radius: 13px;
                                         background: peer.trust-state == "key_changed" ? Tokens.danger-soft : Tokens.surface-soft;
-                                        Text {
-                                            text: peer.platform-icon;
-                                            accessible-role: none;
-                                            font-size: 20px;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
+                                        Icon {
+                                            name: peer.platform-icon;
+                                            size: 21px;
+                                            tint: peer.trust-state == "key_changed" ? Tokens.danger : Tokens.text-primary;
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
                                         }
                                     }
 
@@ -433,8 +432,8 @@ export component MainWindow inherits Window {
                             HorizontalLayout {
                                 spacing: 10px;
                                 alignment: start;
-                                PillButton { compact: true; icon: "📄"; label: "Add files"; clicked => { root.send-files-clicked(); } }
-                                PillButton { compact: true; icon: "📁"; label: "Add folder"; clicked => { root.send-folder-clicked(); } }
+                                PillButton { compact: true; icon: "file"; label: "Add files"; clicked => { root.send-files-clicked(); } }
+                                PillButton { compact: true; icon: "folder"; label: "Add folder"; clicked => { root.send-folder-clicked(); } }
                             }
                         }
                     }
@@ -472,7 +471,7 @@ export component MainWindow inherits Window {
                             }
                             PillButton {
                                 variant: "primary";
-                                icon: "↑";
+                                icon: "send";
                                 label: "Send now";
                                 clicked => { root.confirm-send(); root.active-screen = 4; }
                             }
@@ -543,14 +542,13 @@ export component MainWindow inherits Window {
                             spacing: 12px;
                             PillButton {
                                 variant: "danger";
-                                icon: "✕";
                                 label: "Decline";
                                 horizontal-stretch: 1;
                                 clicked => { root.decline-incoming(); }
                             }
                             PillButton {
                                 variant: "primary";
-                                icon: "✓";
+                                icon: "check";
                                 label: "Accept";
                                 horizontal-stretch: 1;
                                 clicked => { root.accept-incoming(); root.active-screen = 4; }
@@ -685,9 +683,9 @@ export component MainWindow inherits Window {
                                 if tx.state == "transferring" || tx.state == "paused" || tx.state == "resuming": HorizontalLayout {
                                     spacing: 8px;
                                     alignment: start;
-                                    if tx.state != "paused": PillButton { compact: true; icon: "❚❚"; label: "Pause"; clicked => { root.transfer-action(tx.id, "pause"); } }
-                                    if tx.state == "paused": PillButton { compact: true; variant: "primary"; icon: "▶"; label: "Resume"; clicked => { root.transfer-action(tx.id, "resume"); } }
-                                    PillButton { compact: true; variant: "danger"; icon: "✕"; label: "Cancel"; clicked => { root.transfer-action(tx.id, "cancel"); } }
+                                    if tx.state != "paused": PillButton { compact: true; label: "Pause"; clicked => { root.transfer-action(tx.id, "pause"); } }
+                                    if tx.state == "paused": PillButton { compact: true; variant: "primary"; label: "Resume"; clicked => { root.transfer-action(tx.id, "resume"); } }
+                                    PillButton { compact: true; variant: "danger"; label: "Cancel"; clicked => { root.transfer-action(tx.id, "cancel"); } }
                                 }
                             }
                         }
@@ -850,9 +848,9 @@ export component MainWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 10px;
                                     alignment: start;
-                                    PillButton { variant: "primary"; icon: "↑"; label: "Primary"; }
+                                    PillButton { variant: "primary"; icon: "send"; label: "Primary"; }
                                     PillButton { variant: "secondary"; label: "Secondary"; }
-                                    PillButton { variant: "danger"; icon: "✕"; label: "Danger"; }
+                                    PillButton { variant: "danger"; label: "Danger"; }
                                     PillButton { variant: "ghost"; label: "Ghost"; }
                                 }
                             }
@@ -921,11 +919,11 @@ export component MainWindow inherits Window {
             HorizontalLayout {
                 padding: 6px;
                 spacing: 4px;
-                BottomNavItem { icon: "⌂"; label: "Home"; active: root.active-screen == 0; clicked => { root.active-screen = 0; } }
-                BottomNavItem { icon: "↑"; label: "Send"; active: root.active-screen == 1; clicked => { root.active-screen = 1; } }
-                BottomNavItem { icon: "⇄"; label: "Transfers"; active: root.active-screen == 4; clicked => { root.active-screen = 4; } }
-                BottomNavItem { icon: "↺"; label: "History"; active: root.active-screen == 5; clicked => { root.active-screen = 5; } }
-                BottomNavItem { icon: "⚙"; label: "More"; active: root.active-screen == 6; clicked => { root.active-screen = 6; } }
+                BottomNavItem { icon: "home"; label: "Home"; active: root.active-screen == 0; clicked => { root.active-screen = 0; } }
+                BottomNavItem { icon: "send"; label: "Send"; active: root.active-screen == 1; clicked => { root.active-screen = 1; } }
+                BottomNavItem { icon: "swap"; label: "Transfers"; active: root.active-screen == 4; clicked => { root.active-screen = 4; } }
+                BottomNavItem { icon: "history"; label: "History"; active: root.active-screen == 5; clicked => { root.active-screen = 5; } }
+                BottomNavItem { icon: "settings"; label: "More"; active: root.active-screen == 6; clicked => { root.active-screen = 6; } }
             }
         }
     }
