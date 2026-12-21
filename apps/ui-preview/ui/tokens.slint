@@ -1,0 +1,64 @@
+// Design Tokens — Direction B: Warm Everyday (Teal)
+// Single source of truth for color, typography, spacing, radius, and motion.
+// WCAG 2.2 AA contrast verified for text/background pairs in both Light and Dark themes.
+
+export global Tokens {
+    // ─── Theme & Accessibility Switches ───────────────────────────────────
+    in-out property <bool> dark: true;
+    in-out property <bool> reduced-motion: false;
+    in-out property <float> text-scale: 1.0;
+
+    // ─── Color Tokens (Light: Warm Off-White / Dark: Warm Charcoal) ──────
+    out property <color> bg:           dark ? #121110 : #faf9f6;
+    out property <color> surface:      dark ? #1c1a18 : #ffffff;
+    out property <color> surface-soft: dark ? #25221f : #f3f1ec;
+    out property <color> sidebar:      dark ? #161412 : #f2efe9;
+    out property <color> border:       dark ? #36312c : #e2ddd4;
+    out property <color> border-focus: dark ? #2dd4bf : #0f766e;
+
+    // Text (AA+ contrast against both surface & bg)
+    out property <color> text-primary:   dark ? #f5f2ed : #1c1917;
+    out property <color> text-secondary: dark ? #c1b9ae : #57534e;
+    out property <color> text-muted:     dark ? #9a9186 : #6b655e;
+
+    // Single Accent Color — Teal (Direction B)
+    out property <color> accent:       dark ? #2dd4bf : #0f766e;
+    out property <color> accent-hover: dark ? #5eead4 : #0d625c;
+    out property <color> accent-soft:  dark ? #132e2b : #e6f4f2;
+    out property <color> on-accent:    dark ? #0b1917 : #ffffff;
+
+    // Semantic Status Colors (never used alone — always paired with icon + text)
+    out property <color> success:      dark ? #4ade80 : #15803d;
+    out property <color> success-soft: dark ? #13291b : #e9f7ee;
+    out property <color> warning:      dark ? #fbbf24 : #a16207;
+    out property <color> warning-soft: dark ? #2d2310 : #fef7e6;
+    out property <color> danger:       dark ? #f87171 : #b91c1c;
+    out property <color> danger-soft:  dark ? #321515 : #fdecec;
+    out property <color> on-danger:    dark ? #220909 : #ffffff;
+
+    // ─── Typography Scale (System Fonts) ─────────────────────────────────
+    out property <length> font-title:   24px * text-scale;
+    out property <length> font-heading: 17px * text-scale;
+    out property <length> font-body:    14px * text-scale;
+    out property <length> font-small:   12px * text-scale;
+    out property <length> font-caption: 11px * text-scale;
+
+    // ─── Spacing Scale ───────────────────────────────────────────────────
+    out property <length> sp-xs: 4px;
+    out property <length> sp-sm: 8px;
+    out property <length> sp-md: 12px;
+    out property <length> sp-lg: 18px;
+    out property <length> sp-xl: 24px;
+
+    // ─── Radius Tokens (Warm Pill-Friendly) ──────────────────────────────
+    out property <length> r-card: 18px;
+    out property <length> r-inner: 12px;
+    out property <length> r-pill: 999px;
+
+    // ─── Touch Target Minimums (48 dp Android / 44 pt iOS) ───────────────
+    out property <length> target-min: 48px;
+
+    // ─── Motion Tokens (Disabled When Reduced Motion Is Enabled) ─────────
+    out property <duration> anim-fast:   reduced-motion ? 0ms : 160ms;
+    out property <duration> anim-normal: reduced-motion ? 0ms : 220ms;
+}

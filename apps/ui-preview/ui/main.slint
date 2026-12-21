@@ -1,0 +1,932 @@
+import { AboutSlint, ComboBox, LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { Tokens } from "tokens.slint";
+import {
+    BottomNavItem,
+    ErrorBanner,
+    FileRow,
+    HistoryRow,
+    PeerItem,
+    PillButton,
+    ProgressTrack,
+    SidebarNavItem,
+    StatusBadge,
+    TransferItem,
+    WarmCard,
+} from "components.slint";
+
+export { Tokens, PeerItem, FileRow, TransferItem, HistoryRow }
+
+export component MainWindow inherits Window {
+    title: "LanXfer — UI Preview (Direction B: Warm Everyday)";
+    min-width: 340px;
+    min-height: 560px;
+    preferred-width: 1140px;
+    preferred-height: 740px;
+    background: Tokens.bg;
+
+    property <bool> is-compact: root.width < 760px;
+
+    // Navigation:
+    // 0=Home, 1=Send, 2=Incoming, 3=Pairing, 4=Transfers, 5=History, 6=Settings, 7=FirstRun, 8=Gallery
+    in-out property <int> active-screen: 0;
+    in-out property <int> scenario-index: 0;
+    in-out property <int> pairing-tab: 0; // 0=Show QR, 1=Scan QR, 2=Enter PIN
+    in-out property <string> pin-input: "";
+    in-out property <string> device-name: "Maya's Laptop";
+    in-out property <string> save-location: "Downloads/LanXfer";
+    in-out property <int> visibility-index: 0; // 0=Everyone nearby, 1=Trusted only, 2=Hidden
+    in-out property <string> selected-peer-name: "Choose a device";
+    in-out property <string> selection-summary: "3 items • 142.4 MB";
+    in-out property <string> discovery-state: "ready"; // loading|searching|empty|blocked|ready
+    in-out property <string> toast-text: "";
+    in-out property <bool> has-incoming: true;
+    in-out property <string> incoming-sender: "Maya's Pixel 9";
+    in-out property <string> incoming-trust: "trusted";
+    in-out property <string> incoming-trust-label: "Trusted device";
+    in-out property <string> incoming-summary: "4 photos & 1 video • 184.2 MB";
+
+    // Virtualized models (support 50 devices, 10,000 files, etc.)
+    in property <[PeerItem]> peers: [];
+    in property <[FileRow]> selected-files: [];
+    in property <[FileRow]> incoming-files: [];
+    in property <[TransferItem]> transfers: [];
+    in property <[HistoryRow]> history: [];
+
+    // Typed UI commands (mock backend implements these today; real engine replaces later)
+    callback scenario-changed(int);
+    callback send-files-clicked();
+    callback send-folder-clicked();
+    callback search-again-clicked();
+    callback select-peer(string);
+    callback confirm-send();
+    callback accept-incoming();
+    callback decline-incoming();
+    callback pair-with-pin(string);
+    callback transfer-action(string /* id */, string /* pause|resume|cancel|retry */);
+    callback open-location(string /* id */);
+    callback change-save-location();
+    callback finish-first-run(string /* device-name */);
+    callback copy-qr-clicked();
+    callback dismiss-toast();
+
+    VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        // Respect mobile safe-area insets (notch / home bar / system bars)
+        padding-top: root.safe-area-insets.top;
+        padding-bottom: root.safe-area-insets.bottom;
+        padding-left: root.safe-area-insets.left;
+        padding-right: root.safe-area-insets.right;
+        spacing: 0px;
+
+        // ─── Main Area (Sidebar on desktop/tablet, single column on phone) ──
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 0px;
+
+            if !root.is-compact && root.active-screen != 7: Rectangle {
+                width: 244px;
+                background: Tokens.sidebar;
+
+                Rectangle {
+                    x: parent.width - 1px;
+                    y: 0px;
+                    width: 1px;
+                    height: parent.height;
+                    background: Tokens.border;
+                }
+
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 6px;
+
+                    // Brand Header
+                    HorizontalLayout {
+                        spacing: 10px;
+                        padding-bottom: 12px;
+                        Rectangle {
+                            width: 38px;
+                            height: 38px;
+                            border-radius: 12px;
+                            background: Tokens.accent;
+                            Text {
+                                text: "⇄";
+                                accessible-role: none;
+                                color: Tokens.on-accent;
+                                font-size: 18px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 1px;
+                            Text { text: "LanXfer"; color: Tokens.text-primary; font-size: 18px; font-weight: 700; }
+                            Text { text: "Local • Private"; color: Tokens.text-muted; font-size: 11px; }
+                        }
+                    }
+
+                    SidebarNavItem { icon: "⌂"; label: "Home"; active: root.active-screen == 0; clicked => { root.active-screen = 0; } }
+                    SidebarNavItem { icon: "↑"; label: "Send"; active: root.active-screen == 1; clicked => { root.active-screen = 1; } }
+                    SidebarNavItem { icon: "↓"; label: "Incoming"; badge-count: root.has-incoming ? 1 : 0; active: root.active-screen == 2; clicked => { root.active-screen = 2; } }
+                    SidebarNavItem { icon: "⊞"; label: "Pair"; active: root.active-screen == 3; clicked => { root.active-screen = 3; } }
+                    SidebarNavItem { icon: "⇄"; label: "Transfers"; badge-count: root.transfers.length; active: root.active-screen == 4; clicked => { root.active-screen = 4; } }
+                    SidebarNavItem { icon: "↺"; label: "History"; active: root.active-screen == 5; clicked => { root.active-screen = 5; } }
+
+                    Rectangle { height: 8px; }
+                    Rectangle { height: 1px; background: Tokens.border; }
+                    Rectangle { height: 8px; }
+
+                    SidebarNavItem { icon: "⚙"; label: "Settings"; active: root.active-screen == 6; clicked => { root.active-screen = 6; } }
+                    SidebarNavItem { icon: "❖"; label: "State Gallery"; active: root.active-screen == 8; clicked => { root.active-screen = 8; } }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    WarmCard {
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                StatusBadge { icon: "●"; label: "Visible nearby"; tone: "success"; }
+                            }
+                            Text {
+                                text: root.device-name;
+                                color: Tokens.text-primary;
+                                font-size: Tokens.font-small;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ─── Active Screen Content ───────────────────────────────────────
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding: root.is-compact ? 14px : 26px;
+                spacing: 16px;
+
+                // Top Bar with Mock Scenario Switcher (hidden on First Run)
+                if root.active-screen != 7: HorizontalLayout {
+                    spacing: 10px;
+                    alignment: space-between;
+
+                    Text {
+                        text: root.active-screen == 0 ? "Home"
+                            : root.active-screen == 1 ? "Send"
+                            : root.active-screen == 2 ? "Incoming request"
+                            : root.active-screen == 3 ? "Pair a device"
+                            : root.active-screen == 4 ? "Transfers"
+                            : root.active-screen == 5 ? "History"
+                            : root.active-screen == 6 ? "Settings"
+                            : "State Gallery";
+                        color: Tokens.text-primary;
+                        font-size: Tokens.font-title;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        if !root.is-compact: ComboBox {
+                            width: 215px;
+                            model: [
+                                "Scenario: Normal",
+                                "Scenario: Searching",
+                                "Scenario: No devices found",
+                                "Scenario: Discovery blocked",
+                                "Scenario: 50 nearby devices",
+                                "Scenario: 10,000 files / 1 TB",
+                                "Scenario: Unicode & RTL",
+                                "Scenario: All transfer states",
+                                "Scenario: All errors & key alert",
+                                "Scenario: First run",
+                            ];
+                            current-index <=> root.scenario-index;
+                            selected => { root.scenario-changed(root.scenario-index); }
+                        }
+                        PillButton {
+                            compact: true;
+                            icon: Tokens.dark ? "☀" : "☾";
+                            label: Tokens.dark ? "Light" : "Dark";
+                            clicked => { Tokens.dark = !Tokens.dark; }
+                        }
+                    }
+                }
+
+                if root.toast-text != "": Rectangle {
+                    border-radius: Tokens.r-inner;
+                    background: Tokens.accent-soft;
+                    border-width: 1px;
+                    border-color: Tokens.accent.with-alpha(0.4);
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 10px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 8px;
+                        Text {
+                            text: root.toast-text;
+                            color: Tokens.text-primary;
+                            font-size: Tokens.font-small;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            wrap: word-wrap;
+                        }
+                        PillButton {
+                            compact: true;
+                            variant: "ghost";
+                            label: "OK";
+                            clicked => { root.dismiss-toast(); }
+                        }
+                    }
+                }
+
+                // ═══ SCREEN 0: HOME ═════════════════════════════════════════
+                if root.active-screen == 0: VerticalLayout {
+                    spacing: 16px;
+                    vertical-stretch: 1;
+
+                    // Big friendly 3-step actions (Step 1)
+                    HorizontalLayout {
+                        spacing: 12px;
+                        WarmCard {
+                            horizontal-stretch: 1;
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.send-files-clicked(); root.active-screen = 1; }
+                            }
+                            HorizontalLayout {
+                                padding: 18px;
+                                spacing: 14px;
+                                Rectangle {
+                                    width: 48px; height: 48px; border-radius: 14px; background: Tokens.accent-soft;
+                                    Text { text: "📄"; accessible-role: none; font-size: 22px; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                                VerticalLayout {
+                                    alignment: center; spacing: 2px;
+                                    Text { text: "Send Files"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
+                                    Text { text: "Photos, videos, documents"; color: Tokens.text-muted; font-size: Tokens.font-small; }
+                                }
+                            }
+                        }
+
+                        WarmCard {
+                            horizontal-stretch: 1;
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.send-folder-clicked(); root.active-screen = 1; }
+                            }
+                            HorizontalLayout {
+                                padding: 18px;
+                                spacing: 14px;
+                                Rectangle {
+                                    width: 48px; height: 48px; border-radius: 14px; background: Tokens.accent-soft;
+                                    Text { text: "📁"; accessible-role: none; font-size: 22px; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                                VerticalLayout {
+                                    alignment: center; spacing: 2px;
+                                    Text { text: "Send Folder"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
+                                    Text { text: "Keep subfolders intact"; color: Tokens.text-muted; font-size: Tokens.font-small; }
+                                }
+                            }
+                        }
+                    }
+
+                    // Nearby devices header
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: "Nearby devices (" + root.peers.length + ")";
+                            color: Tokens.text-primary;
+                            font-size: Tokens.font-heading;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                        PillButton {
+                            compact: true;
+                            icon: "↻";
+                            label: "Search again";
+                            clicked => { root.search-again-clicked(); }
+                        }
+                    }
+
+                    // Discovery states
+                    if root.discovery-state == "searching": WarmCard {
+                        VerticalLayout {
+                            padding: 28px;
+                            spacing: 8px;
+                            alignment: center;
+                            Text { text: "◎"; font-size: 28px; color: Tokens.accent; horizontal-alignment: center; }
+                            Text { text: "Looking for devices on your Wi-Fi…"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 600; horizontal-alignment: center; }
+                            Text { text: "Make sure the other device has LanXfer open."; color: Tokens.text-muted; font-size: Tokens.font-small; horizontal-alignment: center; }
+                        }
+                    }
+
+                    if root.discovery-state == "empty": WarmCard {
+                        VerticalLayout {
+                            padding: 28px;
+                            spacing: 10px;
+                            alignment: center;
+                            Text { text: "No devices found yet"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; horizontal-alignment: center; }
+                            Text { text: "Both devices need to be on the same Wi-Fi or wired network."; color: Tokens.text-muted; font-size: Tokens.font-body; horizontal-alignment: center; wrap: word-wrap; }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 10px;
+                                PillButton { label: "Search again"; clicked => { root.search-again-clicked(); } }
+                                PillButton { variant: "primary"; label: "Pair with QR or PIN"; clicked => { root.active-screen = 3; } }
+                            }
+                        }
+                    }
+
+                    if root.discovery-state == "blocked": ErrorBanner {
+                        icon: "⚠";
+                        title: "Your network may be hiding nearby devices";
+                        what-happened: "Some public, office, or guest Wi-Fi networks stop devices from finding each other automatically.";
+                        what-to-do: "Connect directly using a QR code or 6-digit PIN instead.";
+                        action-label: "Pair now";
+                        action-clicked => { root.active-screen = 3; }
+                    }
+
+                    // Virtualized Nearby Devices List (handles 50+ effortlessly)
+                    if root.peers.length > 0: ListView {
+                        vertical-stretch: 1;
+                        for peer in root.peers: VerticalLayout {
+                            padding-bottom: 10px;
+                            WarmCard {
+                                emphasized: peer.trust-state == "key_changed";
+                                HorizontalLayout {
+                                    padding: 14px;
+                                    spacing: 12px;
+
+                                    Rectangle {
+                                        width: 44px; height: 44px; border-radius: 13px;
+                                        background: peer.trust-state == "key_changed" ? Tokens.danger-soft : Tokens.surface-soft;
+                                        Text {
+                                            text: peer.platform-icon;
+                                            accessible-role: none;
+                                            font-size: 20px;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 4px;
+                                        Text {
+                                            text: peer.name;
+                                            color: Tokens.text-primary;
+                                            font-size: Tokens.font-body;
+                                            font-weight: 700;
+                                            overflow: elide;
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            alignment: start;
+                                            Text { text: peer.platform-label; color: Tokens.text-muted; font-size: Tokens.font-caption; vertical-alignment: center; }
+                                            StatusBadge {
+                                                icon: peer.trust-state == "trusted" ? "✓"
+                                                    : peer.trust-state == "key_changed" ? "⚠" : "•";
+                                                label: peer.trust-label;
+                                                tone: peer.trust-state == "trusted" ? "success"
+                                                    : peer.trust-state == "key_changed" ? "danger" : "neutral";
+                                            }
+                                        }
+                                    }
+
+                                    PillButton {
+                                        compact: true;
+                                        variant: peer.trust-state == "key_changed" ? "danger" : "primary";
+                                        label: peer.trust-state == "key_changed" ? "Review" : "Send";
+                                        clicked => {
+                                            root.select-peer(peer.id);
+                                            root.active-screen = 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ═══ SCREEN 1: SEND ═════════════════════════════════════════
+                if root.active-screen == 1: VerticalLayout {
+                    spacing: 14px;
+                    vertical-stretch: 1;
+
+                    WarmCard {
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text { text: "Selected items"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
+                                StatusBadge { icon: "📄"; label: root.selection-summary; tone: "accent"; }
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+                                PillButton { compact: true; icon: "📄"; label: "Add files"; clicked => { root.send-files-clicked(); } }
+                                PillButton { compact: true; icon: "📁"; label: "Add folder"; clicked => { root.send-folder-clicked(); } }
+                            }
+                        }
+                    }
+
+                    // Virtualized file preview (handles 10,000 rows smoothly)
+                    WarmCard {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+                            Text { text: "Preview (" + root.selected-files.length + " items)"; color: Tokens.text-secondary; font-size: Tokens.font-small; font-weight: 600; }
+                            ListView {
+                                vertical-stretch: 1;
+                                for f in root.selected-files: HorizontalLayout {
+                                    height: 36px;
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 10px;
+                                    Text { text: f.name; color: Tokens.text-primary; font-size: Tokens.font-small; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                                    Text { text: f.meta; color: Tokens.text-muted; font-size: Tokens.font-caption; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                    }
+
+                    WarmCard {
+                        HorizontalLayout {
+                            padding: 16px;
+                            spacing: 12px;
+                            alignment: space-between;
+                            VerticalLayout {
+                                spacing: 2px;
+                                Text { text: "Sending to"; color: Tokens.text-muted; font-size: Tokens.font-caption; font-weight: 600; }
+                                Text { text: root.selected-peer-name; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; overflow: elide; }
+                            }
+                            PillButton {
+                                variant: "primary";
+                                icon: "↑";
+                                label: "Send now";
+                                clicked => { root.confirm-send(); root.active-screen = 4; }
+                            }
+                        }
+                    }
+                }
+
+                // ═══ SCREEN 2: INCOMING REQUEST ═════════════════════════════
+                if root.active-screen == 2: VerticalLayout {
+                    spacing: 16px;
+                    vertical-stretch: 1;
+
+                    if !root.has-incoming: WarmCard {
+                        VerticalLayout {
+                            padding: 32px;
+                            spacing: 8px;
+                            alignment: center;
+                            Text { text: "No incoming requests right now"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; horizontal-alignment: center; }
+                            Text { text: "When someone nearby sends you files, they'll appear here for your approval."; color: Tokens.text-muted; font-size: Tokens.font-body; horizontal-alignment: center; wrap: word-wrap; }
+                        }
+                    }
+
+                    if root.has-incoming: VerticalLayout {
+                        spacing: 14px;
+                        vertical-stretch: 1;
+
+                        WarmCard {
+                            VerticalLayout {
+                                padding: 20px;
+                                spacing: 10px;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    Rectangle {
+                                        width: 48px; height: 48px; border-radius: 14px; background: Tokens.accent-soft;
+                                        Text { text: "📱"; accessible-role: none; font-size: 22px; horizontal-alignment: center; vertical-alignment: center; }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center; spacing: 4px;
+                                        Text { text: root.incoming-sender; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
+                                        StatusBadge { icon: "✓"; label: root.incoming-trust-label; tone: root.incoming-trust == "trusted" ? "success" : "neutral"; }
+                                    }
+                                }
+                                Text { text: root.incoming-summary; color: Tokens.text-secondary; font-size: Tokens.font-body; }
+                                Text { text: "Save to: " + root.save-location; color: Tokens.text-muted; font-size: Tokens.font-small; }
+                            }
+                        }
+
+                        WarmCard {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 8px;
+                                Text { text: "Files included"; color: Tokens.text-secondary; font-size: Tokens.font-small; font-weight: 600; }
+                                ListView {
+                                    vertical-stretch: 1;
+                                    for f in root.incoming-files: HorizontalLayout {
+                                        height: 36px;
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        Text { text: f.name; color: Tokens.text-primary; font-size: Tokens.font-small; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                                        Text { text: f.meta; color: Tokens.text-muted; font-size: Tokens.font-caption; vertical-alignment: center; }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            PillButton {
+                                variant: "danger";
+                                icon: "✕";
+                                label: "Decline";
+                                horizontal-stretch: 1;
+                                clicked => { root.decline-incoming(); }
+                            }
+                            PillButton {
+                                variant: "primary";
+                                icon: "✓";
+                                label: "Accept";
+                                horizontal-stretch: 1;
+                                clicked => { root.accept-incoming(); root.active-screen = 4; }
+                            }
+                        }
+                    }
+                }
+
+                // ═══ SCREEN 3: PAIRING ══════════════════════════════════════
+                if root.active-screen == 3: VerticalLayout {
+                    spacing: 16px;
+                    vertical-stretch: 1;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        PillButton { compact: true; variant: root.pairing-tab == 0 ? "primary" : "secondary"; label: "Show QR"; clicked => { root.pairing-tab = 0; } }
+                        PillButton { compact: true; variant: root.pairing-tab == 1 ? "primary" : "secondary"; label: "Scan QR"; clicked => { root.pairing-tab = 1; } }
+                        PillButton { compact: true; variant: root.pairing-tab == 2 ? "primary" : "secondary"; label: "Enter PIN"; clicked => { root.pairing-tab = 2; } }
+                    }
+
+                    if root.pairing-tab == 0: WarmCard {
+                        VerticalLayout {
+                            padding: 28px;
+                            spacing: 14px;
+                            alignment: center;
+                            // Clean mock QR graphic container
+                            HorizontalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 196px; height: 196px;
+                                    border-radius: 16px;
+                                    background: #ffffff;
+                                    border-width: 1px;
+                                    border-color: Tokens.border;
+                                    VerticalLayout {
+                                        padding: 18px;
+                                        spacing: 8px;
+                                        alignment: center;
+                                        Text { text: "▦"; font-size: 96px; color: #1c1917; horizontal-alignment: center; }
+                                        Text { text: "Mock QR Code"; font-size: 11px; color: #57534e; horizontal-alignment: center; }
+                                    }
+                                }
+                            }
+                            Text { text: "Point your other device's camera here"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; horizontal-alignment: center; }
+                            Text { text: "This code expires in 1:48 for your safety."; color: Tokens.text-muted; font-size: Tokens.font-small; horizontal-alignment: center; }
+                            HorizontalLayout {
+                                alignment: center;
+                                PillButton { compact: true; label: "Copy invite code"; clicked => { root.copy-qr-clicked(); } }
+                            }
+                        }
+                    }
+
+                    if root.pairing-tab == 1: WarmCard {
+                        VerticalLayout {
+                            padding: 28px;
+                            spacing: 12px;
+                            alignment: center;
+                            Text { text: "◎"; font-size: 48px; color: Tokens.accent; horizontal-alignment: center; }
+                            Text { text: "Camera scanner preview"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; horizontal-alignment: center; }
+                            Text { text: "On phones, the camera opens here to scan your other device's QR code."; color: Tokens.text-muted; font-size: Tokens.font-body; horizontal-alignment: center; wrap: word-wrap; }
+                        }
+                    }
+
+                    if root.pairing-tab == 2: WarmCard {
+                        VerticalLayout {
+                            padding: 24px;
+                            spacing: 14px;
+                            Text { text: "Enter the 6-digit PIN shown on the other device"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; wrap: word-wrap; }
+                            LineEdit {
+                                text <=> root.pin-input;
+                                placeholder-text: "e.g. 482 917";
+                                height: 48px;
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                PillButton { variant: "primary"; label: "Pair device"; clicked => { root.pair-with-pin(root.pin-input); } }
+                            }
+                        }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                }
+
+                // ═══ SCREEN 4: TRANSFERS ════════════════════════════════════
+                if root.active-screen == 4: ListView {
+                    vertical-stretch: 1;
+                    for tx in root.transfers: VerticalLayout {
+                        padding-bottom: 12px;
+                        if tx.error-what != "": ErrorBanner {
+                            icon: tx.is-serious-error ? "🛑" : "⚠";
+                            title: tx.title + " — " + tx.state-label;
+                            what-happened: tx.error-what;
+                            what-to-do: tx.error-next;
+                            serious: tx.is-serious-error;
+                            action-label: tx.is-serious-error ? "Re-pair" : "Retry";
+                            action-clicked => { root.transfer-action(tx.id, "retry"); }
+                        }
+                        if tx.error-what == "": WarmCard {
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 10px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: space-between;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        horizontal-stretch: 1;
+                                        Text { text: tx.title; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; overflow: elide; }
+                                        Text { text: tx.peer-name + " • " + tx.current-file; color: Tokens.text-muted; font-size: Tokens.font-small; overflow: elide; }
+                                    }
+                                    StatusBadge {
+                                        icon: tx.state-icon;
+                                        label: tx.state-label;
+                                        tone: tx.state == "completed" ? "success"
+                                            : (tx.state == "paused" || tx.state == "partly_failed" || tx.state == "declined") ? "warning"
+                                            : tx.state == "cancelled" ? "danger"
+                                            : "accent";
+                                    }
+                                }
+                                ProgressTrack {
+                                    progress: tx.progress;
+                                    fill-color: tx.state == "completed" ? Tokens.success
+                                        : tx.state == "paused" ? Tokens.warning
+                                        : Tokens.accent;
+                                }
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    spacing: 8px;
+                                    Text { text: tx.files-label + " • " + tx.bytes-label; color: Tokens.text-secondary; font-size: Tokens.font-small; }
+                                    Text { text: tx.speed-label + " • " + tx.eta-label; color: Tokens.text-muted; font-size: Tokens.font-small; }
+                                }
+                                if tx.state == "transferring" || tx.state == "paused" || tx.state == "resuming": HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    if tx.state != "paused": PillButton { compact: true; icon: "❚❚"; label: "Pause"; clicked => { root.transfer-action(tx.id, "pause"); } }
+                                    if tx.state == "paused": PillButton { compact: true; variant: "primary"; icon: "▶"; label: "Resume"; clicked => { root.transfer-action(tx.id, "resume"); } }
+                                    PillButton { compact: true; variant: "danger"; icon: "✕"; label: "Cancel"; clicked => { root.transfer-action(tx.id, "cancel"); } }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ═══ SCREEN 5: HISTORY ══════════════════════════════════════
+                if root.active-screen == 5: ListView {
+                    vertical-stretch: 1;
+                    for row in root.history: VerticalLayout {
+                        padding-bottom: 10px;
+                        WarmCard {
+                            HorizontalLayout {
+                                padding: 16px;
+                                spacing: 12px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 4px;
+                                    Text { text: row.title; color: Tokens.text-primary; font-size: Tokens.font-body; font-weight: 700; overflow: elide; }
+                                    Text { text: row.peer-name + " • " + row.size-label + " • " + row.when-label; color: Tokens.text-muted; font-size: Tokens.font-small; overflow: elide; }
+                                }
+                                StatusBadge {
+                                    icon: row.state-icon;
+                                    label: row.state-label;
+                                    tone: row.state == "completed" ? "success"
+                                        : row.state == "partly_failed" ? "warning"
+                                        : row.state == "declined" || row.state == "cancelled" ? "danger"
+                                        : "neutral";
+                                }
+                                if row.can-retry: PillButton { compact: true; label: "Retry"; clicked => { root.transfer-action(row.id, "retry"); } }
+                                if row.state == "completed": PillButton { compact: true; label: "Open"; clicked => { root.open-location(row.id); } }
+                            }
+                        }
+                    }
+                }
+
+                // ═══ SCREEN 6: SETTINGS ═════════════════════════════════════
+                if root.active-screen == 6: ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 14px;
+
+                        WarmCard {
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 12px;
+                                Text { text: "This device"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
+                                LineEdit { text <=> root.device-name; placeholder-text: "Device name"; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Save to: " + root.save-location; color: Tokens.text-secondary; font-size: Tokens.font-body; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; }
+                                    PillButton { compact: true; label: "Change"; clicked => { root.change-save-location(); } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Visibility"; color: Tokens.text-secondary; font-size: Tokens.font-body; vertical-alignment: center; }
+                                    ComboBox {
+                                        model: ["Everyone nearby", "Trusted devices only", "Hidden"];
+                                        current-index <=> root.visibility-index;
+                                    }
+                                }
+                            }
+                        }
+
+                        WarmCard {
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 12px;
+                                Text { text: "Appearance & Accessibility"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
+                                    PillButton { compact: true; variant: !Tokens.dark ? "primary" : "secondary"; label: "Light"; clicked => { Tokens.dark = false; } }
+                                    PillButton { compact: true; variant: Tokens.dark ? "primary" : "secondary"; label: "Dark"; clicked => { Tokens.dark = true; } }
+                                    PillButton { compact: true; variant: Tokens.reduced-motion ? "primary" : "secondary"; label: Tokens.reduced-motion ? "Reduced motion: On" : "Reduced motion: Off"; clicked => { Tokens.reduced-motion = !Tokens.reduced-motion; } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
+                                    Text { text: "Text size"; color: Tokens.text-secondary; font-size: Tokens.font-body; vertical-alignment: center; }
+                                    PillButton { compact: true; label: "100%"; clicked => { Tokens.text-scale = 1.0; } }
+                                    PillButton { compact: true; label: "115%"; clicked => { Tokens.text-scale = 1.15; } }
+                                    PillButton { compact: true; label: "130%"; clicked => { Tokens.text-scale = 1.3; } }
+                                }
+                            }
+                        }
+
+                        WarmCard {
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 8px;
+                                Text { text: "Trusted devices & onboarding"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
+                                Text { text: "Maya's Pixel 9 • Paired 2 days ago"; color: Tokens.text-secondary; font-size: Tokens.font-small; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
+                                    PillButton { compact: true; label: "Replay First Run"; clicked => { root.active-screen = 7; } }
+                                    PillButton { compact: true; label: "Open State Gallery"; clicked => { root.active-screen = 8; } }
+                                }
+                                AboutSlint { max-height: 44px; }
+                            }
+                        }
+                    }
+                }
+
+                // ═══ SCREEN 7: FIRST RUN ONBOARDING ═════════════════════════
+                if root.active-screen == 7: ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 18px;
+                        padding-top: 24px;
+                        alignment: center;
+
+                        Text { text: "Welcome to LanXfer"; color: Tokens.text-primary; font-size: 30px; font-weight: 700; horizontal-alignment: center; }
+                        Text { text: "Send files straight between your devices over Wi-Fi. No accounts, no cloud, no limits."; color: Tokens.text-secondary; font-size: Tokens.font-body; horizontal-alignment: center; wrap: word-wrap; }
+
+                        WarmCard {
+                            VerticalLayout {
+                                padding: 20px;
+                                spacing: 10px;
+                                Text { text: "1. Name this device"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
+                                Text { text: "Nearby people will see this name when sending you files."; color: Tokens.text-muted; font-size: Tokens.font-small; }
+                                LineEdit { text <=> root.device-name; placeholder-text: "e.g. Alex's Phone"; }
+                            }
+                        }
+
+                        WarmCard {
+                            VerticalLayout {
+                                padding: 20px;
+                                spacing: 10px;
+                                Text { text: "2. Permissions we'll ask for"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
+                                Text { text: "◎ Local network — lets us find your devices on the same Wi-Fi."; color: Tokens.text-secondary; font-size: Tokens.font-body; wrap: word-wrap; }
+                                Text { text: "📁 Files & folders — only accesses what you pick to send or save."; color: Tokens.text-secondary; font-size: Tokens.font-body; wrap: word-wrap; }
+                                Text { text: "🔔 Notifications — tells you when someone sends you files."; color: Tokens.text-secondary; font-size: Tokens.font-body; wrap: word-wrap; }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: center;
+                            PillButton {
+                                variant: "primary";
+                                label: "Start using LanXfer";
+                                clicked => { root.finish-first-run(root.device-name); root.active-screen = 0; }
+                            }
+                        }
+                    }
+                }
+
+                // ═══ SCREEN 8: COMPONENT & STATE GALLERY ════════════════════
+                if root.active-screen == 8: ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 14px;
+
+                        WarmCard {
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 10px;
+                                Text { text: "Buttons & Touch Targets (≥ 48 px)"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
+                                    PillButton { variant: "primary"; icon: "↑"; label: "Primary"; }
+                                    PillButton { variant: "secondary"; label: "Secondary"; }
+                                    PillButton { variant: "danger"; icon: "✕"; label: "Danger"; }
+                                    PillButton { variant: "ghost"; label: "Ghost"; }
+                                }
+                            }
+                        }
+
+                        WarmCard {
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 10px;
+                                Text { text: "Status Badges (Icon + Text, WCAG AA)"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    StatusBadge { icon: "✓"; label: "Trusted"; tone: "success"; }
+                                    StatusBadge { icon: "↑"; label: "Sending"; tone: "accent"; }
+                                    StatusBadge { icon: "❚❚"; label: "Paused"; tone: "warning"; }
+                                    StatusBadge { icon: "⚠"; label: "Key changed"; tone: "danger"; }
+                                    StatusBadge { icon: "•"; label: "New device"; tone: "neutral"; }
+                                }
+                            }
+                        }
+
+                        ErrorBanner {
+                            icon: "🛑";
+                            title: "Security warning: this device's identity changed";
+                            what-happened: "Office Laptop presented a different key than the one you trusted last week. This can happen after reinstalling the app, or if someone else is pretending to be that device.";
+                            what-to-do: "Don't send sensitive files until you verify the device in person and re-pair.";
+                            serious: true;
+                            action-label: "Do not trust";
+                        }
+
+                        ErrorBanner {
+                            icon: "💾";
+                            title: "Not enough storage space";
+                            what-happened: "There isn't enough free space in Downloads/LanXfer to save this 1.0 TB folder.";
+                            what-to-do: "Free up space or choose a different drive.";
+                            action-label: "Change folder";
+                        }
+
+                        ErrorBanner {
+                            icon: "🔒";
+                            title: "Permission needed";
+                            what-happened: "LanXfer couldn't open the folder you selected.";
+                            what-to-do: "Allow folder access in your system settings and try again.";
+                            action-label: "Try again";
+                        }
+
+                        ErrorBanner {
+                            icon: "⚠";
+                            title: "File check failed";
+                            what-happened: "vacation_4k.mp4 arrived damaged, so it wasn't saved over your files.";
+                            what-to-do: "Tap Retry to send it again safely.";
+                            action-label: "Retry";
+                        }
+                    }
+                }
+            }
+        }
+
+        // ─── Phone / Narrow Window Bottom Nav (>= 48px targets) ──────────────
+        if root.is-compact && root.active-screen != 7: Rectangle {
+            background: Tokens.sidebar;
+            border-width: 1px;
+            border-color: Tokens.border;
+
+            HorizontalLayout {
+                padding: 6px;
+                spacing: 4px;
+                BottomNavItem { icon: "⌂"; label: "Home"; active: root.active-screen == 0; clicked => { root.active-screen = 0; } }
+                BottomNavItem { icon: "↑"; label: "Send"; active: root.active-screen == 1; clicked => { root.active-screen = 1; } }
+                BottomNavItem { icon: "⇄"; label: "Transfers"; active: root.active-screen == 4; clicked => { root.active-screen = 4; } }
+                BottomNavItem { icon: "↺"; label: "History"; active: root.active-screen == 5; clicked => { root.active-screen = 5; } }
+                BottomNavItem { icon: "⚙"; label: "More"; active: root.active-screen == 6; clicked => { root.active-screen = 6; } }
+            }
+        }
+    }
+}

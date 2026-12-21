@@ -1,0 +1,383 @@
+import { Tokens } from "tokens.slint";
+
+// Data models shared across screens (populated by typed mock backend commands/events).
+export struct PeerItem {
+    id: string,
+    name: string,
+    platform-icon: string,
+    platform-label: string,
+    trust-state: string,   // "trusted" | "new" | "key_changed"
+    trust-label: string,   // plain language label
+}
+
+export struct FileRow {
+    name: string,
+    meta: string,
+}
+
+export struct TransferItem {
+    id: string,
+    title: string,
+    peer-name: string,
+    state: string,         // connecting|waiting|transferring|paused|resuming|verifying|completed|partly_failed|declined|cancelled|error
+    state-label: string,
+    state-icon: string,
+    current-file: string,
+    files-label: string,
+    bytes-label: string,
+    speed-label: string,
+    eta-label: string,
+    progress: float,
+    error-what: string,
+    error-next: string,
+    is-serious-error: bool,
+}
+
+export struct HistoryRow {
+    id: string,
+    title: string,
+    peer-name: string,
+    when-label: string,
+    size-label: string,
+    state: string,
+    state-label: string,
+    state-icon: string,
+    can-retry: bool,
+}
+
+// Accessible elevated card surface.
+export component WarmCard inherits Rectangle {
+    in property <bool> emphasized: false;
+    in property <color> border-override: Tokens.border;
+
+    background: Tokens.surface;
+    border-radius: Tokens.r-card;
+    border-width: root.emphasized ? 2px : 1px;
+    border-color: root.emphasized ? Tokens.danger : root.border-override;
+}
+
+// Status badge — ALWAYS displays icon + text (never color alone).
+export component StatusBadge inherits Rectangle {
+    in property <string> icon: "•";
+    in property <string> label: "Ready";
+    in property <string> tone: "neutral"; // "neutral"|"accent"|"success"|"warning"|"danger"
+
+    height: 28px;
+    border-radius: Tokens.r-pill;
+    background: root.tone == "success" ? Tokens.success-soft
+        : root.tone == "warning" ? Tokens.warning-soft
+        : root.tone == "danger" ? Tokens.danger-soft
+        : root.tone == "accent" ? Tokens.accent-soft
+        : Tokens.surface-soft;
+    border-width: 1px;
+    border-color: (root.tone == "success" ? Tokens.success
+        : root.tone == "warning" ? Tokens.warning
+        : root.tone == "danger" ? Tokens.danger
+        : root.tone == "accent" ? Tokens.accent
+        : Tokens.border).with-alpha(0.4);
+
+    accessible-role: text;
+    accessible-label: root.label;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 11px;
+        spacing: 6px;
+        alignment: center;
+
+        Text {
+            text: root.icon;
+            accessible-role: none;
+            font-size: Tokens.font-caption;
+            color: root.tone == "success" ? Tokens.success
+                : root.tone == "warning" ? Tokens.warning
+                : root.tone == "danger" ? Tokens.danger
+                : root.tone == "accent" ? Tokens.accent
+                : Tokens.text-secondary;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.label;
+            accessible-role: none;
+            font-size: Tokens.font-caption;
+            font-weight: 600;
+            color: root.tone == "success" ? Tokens.success
+                : root.tone == "warning" ? Tokens.warning
+                : root.tone == "danger" ? Tokens.danger
+                : root.tone == "accent" ? Tokens.accent
+                : Tokens.text-secondary;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Accessible pill button with visible keyboard focus ring & >= 48px touch target option.
+export component PillButton inherits Rectangle {
+    in property <string> label: "";
+    in property <string> icon: "";
+    in property <string> variant: "secondary"; // "primary"|"secondary"|"danger"|"ghost"
+    in property <bool> compact: false;
+    callback clicked();
+
+    height: root.compact ? 38px : Tokens.target-min;
+    min-width: root.compact ? 84px : 112px;
+    border-radius: Tokens.r-pill;
+    border-width: fs.has-focus ? 2px : (root.variant == "secondary" ? 1px : 0px);
+    border-color: fs.has-focus ? Tokens.border-focus : Tokens.border;
+    background: root.variant == "primary"
+        ? (ta.pressed || ta.has-hover ? Tokens.accent-hover : Tokens.accent)
+        : root.variant == "danger"
+        ? Tokens.danger
+        : root.variant == "ghost"
+        ? (ta.has-hover ? Tokens.surface-soft : transparent)
+        : (ta.has-hover ? Tokens.surface-soft : Tokens.surface);
+
+    animate background { duration: Tokens.anim-fast; }
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == "\n" || e.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: root.compact ? 14px : 18px;
+        padding-right: root.compact ? 14px : 18px;
+        spacing: 8px;
+        alignment: center;
+
+        if root.icon != "": Text {
+            text: root.icon;
+            accessible-role: none;
+            font-size: Tokens.font-body;
+            color: root.variant == "primary" ? Tokens.on-accent
+                : root.variant == "danger" ? Tokens.on-danger
+                : Tokens.text-primary;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.label;
+            accessible-role: none;
+            font-size: root.compact ? Tokens.font-small : Tokens.font-body;
+            font-weight: 600;
+            color: root.variant == "primary" ? Tokens.on-accent
+                : root.variant == "danger" ? Tokens.on-danger
+                : Tokens.text-primary;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Sidebar navigation item (desktop / wide tablet).
+export component SidebarNavItem inherits Rectangle {
+    in property <string> icon: "•";
+    in property <string> label: "";
+    in property <int> badge-count: 0;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 44px;
+    border-radius: Tokens.r-inner;
+    background: root.active ? Tokens.accent-soft : (ta.has-hover ? Tokens.surface-soft : transparent);
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: Tokens.border-focus;
+    animate background { duration: Tokens.anim-fast; }
+
+    accessible-role: button;
+    accessible-label: root.badge-count > 0 ? root.label + " (" + root.badge-count + ")" : root.label;
+    accessible-action-default => { root.clicked(); }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == "\n" || e.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 10px;
+
+        Text {
+            text: root.icon;
+            accessible-role: none;
+            color: root.active ? Tokens.accent : Tokens.text-secondary;
+            font-size: 15px;
+            width: 20px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.label;
+            accessible-role: none;
+            color: root.active ? Tokens.text-primary : Tokens.text-secondary;
+            font-size: Tokens.font-body;
+            font-weight: root.active ? 700 : 500;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if root.badge-count > 0: Rectangle {
+            min-width: 22px;
+            height: 22px;
+            y: (parent.height - self.height) / 2;
+            border-radius: Tokens.r-pill;
+            background: Tokens.accent;
+            Text {
+                text: root.badge-count;
+                accessible-role: none;
+                color: Tokens.on-accent;
+                font-size: Tokens.font-caption;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// Bottom navigation item (phone / narrow window, >= 48px touch target).
+export component BottomNavItem inherits Rectangle {
+    in property <string> icon: "•";
+    in property <string> label: "";
+    in property <bool> active: false;
+    callback clicked();
+
+    horizontal-stretch: 1;
+    height: 56px;
+    border-radius: Tokens.r-inner;
+    background: root.active ? Tokens.accent-soft : transparent;
+    animate background { duration: Tokens.anim-fast; }
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.icon;
+            accessible-role: none;
+            color: root.active ? Tokens.accent : Tokens.text-muted;
+            font-size: 16px;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.label;
+            accessible-role: none;
+            color: root.active ? Tokens.accent : Tokens.text-muted;
+            font-size: Tokens.font-caption;
+            font-weight: root.active ? 700 : 500;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+// Accessible progress bar with gentle motion & reduced-motion support.
+export component ProgressTrack inherits Rectangle {
+    in property <float> progress: 0.0;
+    in property <color> fill-color: Tokens.accent;
+
+    height: 10px;
+    border-radius: Tokens.r-pill;
+    background: Tokens.surface-soft;
+    border-width: 1px;
+    border-color: Tokens.border;
+    clip: true;
+
+    accessible-role: progress-indicator;
+    accessible-value: Math.round(root.progress * 100) + "%";
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        height: parent.height;
+        width: parent.width * Math.clamp(root.progress, 0.0, 1.0);
+        border-radius: Tokens.r-pill;
+        background: root.fill-color;
+        animate width { duration: Tokens.anim-normal; easing: ease-out; }
+    }
+}
+
+// Plain-language error / warning banner (always: icon + what happened + next step).
+export component ErrorBanner inherits Rectangle {
+    in property <string> icon: "⚠";
+    in property <string> title: "";
+    in property <string> what-happened: "";
+    in property <string> what-to-do: "";
+    in property <bool> serious: false;
+    in property <string> action-label: "";
+    callback action-clicked();
+
+    border-radius: Tokens.r-card;
+    background: root.serious ? Tokens.danger-soft : Tokens.warning-soft;
+    border-width: root.serious ? 2px : 1px;
+    border-color: root.serious ? Tokens.danger : Tokens.warning;
+
+    HorizontalLayout {
+        padding: Tokens.sp-lg;
+        spacing: Tokens.sp-md;
+
+        Text {
+            text: root.icon;
+            accessible-role: none;
+            font-size: 22px;
+            color: root.serious ? Tokens.danger : Tokens.warning;
+            vertical-alignment: top;
+        }
+        VerticalLayout {
+            spacing: 4px;
+            horizontal-stretch: 1;
+            if root.title != "": Text {
+                text: root.title;
+                color: root.serious ? Tokens.danger : Tokens.text-primary;
+                font-size: Tokens.font-heading;
+                font-weight: 700;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.what-happened;
+                color: Tokens.text-primary;
+                font-size: Tokens.font-body;
+                wrap: word-wrap;
+            }
+            Text {
+                text: "Next step: " + root.what-to-do;
+                color: Tokens.text-secondary;
+                font-size: Tokens.font-small;
+                wrap: word-wrap;
+            }
+        }
+        if root.action-label != "": PillButton {
+            compact: true;
+            variant: root.serious ? "danger" : "secondary";
+            label: root.action-label;
+            clicked => { root.action-clicked(); }
+        }
+    }
+}
