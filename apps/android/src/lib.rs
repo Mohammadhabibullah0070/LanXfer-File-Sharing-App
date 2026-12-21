@@ -352,6 +352,14 @@ fn update_transfer_model(ui: &MainWindow, snap: &ProgressSnapshot, title: &str, 
     };
 
     let model = ui.get_transfers();
+    if snap.state == TransferState::Cancelled {
+        let kept: Vec<TransferItem> = (0..model.row_count())
+            .filter_map(|i| model.row_data(i))
+            .filter(|r| r.id != row.id)
+            .collect();
+        ui.set_transfers(ModelRc::from(Rc::new(VecModel::from(kept))));
+        return;
+    }
     for i in 0..model.row_count() {
         if let Some(existing) = model.row_data(i)
             && existing.id == row.id
@@ -1089,19 +1097,11 @@ fn android_main(app: slint::android::AndroidApp) {
                         ctrl.cancel();
                         if let Some(ui) = weak.upgrade() {
                             let model = ui.get_transfers();
-                            for i in 0..model.row_count() {
-                                if let Some(mut row) = model.row_data(i)
-                                    && row.id == id
-                                {
-                                    row.state = "cancelled".into();
-                                    row.state_label = "Cancelled".into();
-                                    row.state_icon = "close".into();
-                                    row.speed_label = "Cancelled".into();
-                                    row.eta_label = "—".into();
-                                    model.set_row_data(i, row);
-                                    break;
-                                }
-                            }
+                            let kept: Vec<TransferItem> = (0..model.row_count())
+                                .filter_map(|i| model.row_data(i))
+                                .filter(|row| row.id != id)
+                                .collect();
+                            ui.set_transfers(ModelRc::from(Rc::new(VecModel::from(kept))));
                         }
                         toast("Cancelled transfer".into());
                     }
