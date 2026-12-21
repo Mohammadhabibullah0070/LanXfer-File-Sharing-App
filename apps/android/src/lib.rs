@@ -306,11 +306,22 @@ fn state_visuals(state: TransferState) -> (&'static str, &'static str, &'static 
     }
 }
 
-fn update_transfer_model(ui: &MainWindow, snap: &ProgressSnapshot, title: &str, peer_name: &str) {
-    let (state_key, state_label, state_icon) = state_visuals(snap.state);
+fn update_transfer_model(
+    ui: &MainWindow,
+    snap: &ProgressSnapshot,
+    title: &str,
+    peer_name: &str,
+    is_paused_override: bool,
+) {
+    let effective_state = if is_paused_override && snap.state == TransferState::Transferring {
+        TransferState::Paused
+    } else {
+        snap.state
+    };
+    let (state_key, state_label, state_icon) = state_visuals(effective_state);
     let ratio = if snap.bytes_total > 0 {
         (snap.bytes_done as f64 / snap.bytes_total as f64).clamp(0.0, 1.0) as f32
-    } else if snap.state == TransferState::Completed {
+    } else if effective_state == TransferState::Completed {
         1.0
     } else {
         0.0
@@ -335,12 +346,12 @@ fn update_transfer_model(ui: &MainWindow, snap: &ProgressSnapshot, title: &str, 
             format_bytes(snap.bytes_total)
         )
         .into(),
-        speed_label: if snap.state == TransferState::Transferring {
+        speed_label: if effective_state == TransferState::Transferring {
             format!("{mib_s:.1} MiB/s").into()
         } else {
             state_label.into()
         },
-        eta_label: if snap.state == TransferState::Transferring {
+        eta_label: if effective_state == TransferState::Transferring {
             eta.into()
         } else {
             "—".into()
@@ -748,7 +759,7 @@ fn android_main(app: slint::android::AndroidApp) {
                                     let p = peer_label.clone();
                                     let _ = slint::invoke_from_event_loop(move || {
                                         if let Some(ui) = w.upgrade() {
-                                            update_transfer_model(&ui, &snap, "Incoming transfer", &p);
+                                            update_transfer_model(&ui, &snap, "Incoming transfer", &p, false);
                                         }
                                     });
                                 }
@@ -1011,14 +1022,25 @@ fn android_main(app: slint::android::AndroidApp) {
                 let weak_p = weak_tx.clone();
                 let title_p = title.clone();
                 let peer_p = peer_label.clone();
+                let ctrl_p = control.clone();
                 tokio::spawn(async move {
                     while let Some(snap) = prx.recv().await {
                         let w = weak_p.clone();
                         let t = title_p.clone();
                         let p = peer_p.clone();
+                        let c = ctrl_p.clone();
                         let _ = slint::invoke_from_event_loop(move || {
                             if let Some(ui) = w.upgrade() {
-                                update_transfer_model(&ui, &snap, &t, &p);
+                                if c.is_cancelled() {
+                                    let model = ui.get_transfers();
+                                    let kept: Vec<TransferItem> = (0..model.row_count())
+                                        .filter_map(|i| model.row_data(i))
+                                        .filter(|r| r.id != snap.transfer_id)
+                                        .collect();
+                                    ui.set_transfers(ModelRc::from(Rc::new(VecModel::from(kept))));
+                                    return;
+                                }
+                                update_transfer_model(&ui, &snap, &t, &p, c.is_paused());
                             }
                         });
                     }
