@@ -689,6 +689,17 @@ export component MainWindow inherits Window {
                     vertical-stretch: 1;
                     VerticalLayout {
                         spacing: 14px;
+                        if root.is-compact: WarmCard {
+                            VerticalLayout {
+                                padding: 16px; spacing: 10px;
+                                Text { text: "Quick access"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    PillButton { compact: true; horizontal-stretch: 1; icon: "qr"; label: "Pair / QR"; clicked => { root.active-screen = 3; } }
+                                    PillButton { compact: true; horizontal-stretch: 1; icon: "incoming"; label: root.pending-incoming ? "Incoming (1)" : "Incoming"; variant: root.pending-incoming ? "primary" : "secondary"; clicked => { root.active-screen = 2; } }
+                                }
+                            }
+                        }
                         WarmCard {
                             VerticalLayout {
                                 padding: 18px; spacing: 12px;

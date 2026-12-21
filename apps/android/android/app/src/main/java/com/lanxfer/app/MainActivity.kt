@@ -1,25 +1,42 @@
 package com.lanxfer.app
 
 import android.Manifest
+import android.app.Activity
 import android.app.NativeActivity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import java.io.File
 
 /**
  * Minimal Kotlin shim around the Rust Slint NativeActivity (`liblanxfer_android.so`).
  * Responsibilities:
  *  - Request modern runtime permissions (Nearby Wi-Fi, Notifications, ACCESS_LOCAL_NETWORK on API 37+)
  *  - Acquire/release WifiManager.MulticastLock only while the app is active in foreground
+ *  - Bridge Storage Access Framework (SAF) file/folder pickers to Rust by streaming URIs into
+ *    app-private cacheDir/outbox/<session>/ (bounded 256 KiB buffer, never loads files into RAM)
+ *  - Bridge Clipboard, TransferService foreground notifications, and user notifications
  */
 class MainActivity : NativeActivity() {
     private var multicastLock: WifiManager.MulticastLock? = null
 
+    private external fun nativeOnPickedPaths(joinedPaths: String)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestLanPermissions()
+        ensureNotifyChannel()
     }
 
     override fun onResume() {
@@ -31,6 +48,255 @@ class MainActivity : NativeActivity() {
         releaseMulticastLock()
         super.onPause()
     }
+
+    // ─── Called from Rust via JNI ───────────────────────────────────────────
+
+    @Suppress("unused")
+    fun pickFiles() {
+        runOnUiThread {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent.createChooser(intent, "Select files to send"), REQ_PICK_FILES)
+        }
+    }
+
+    @Suppress("unused")
+    fun pickFolder() {
+        runOnUiThread {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_PICK_FOLDER)
+        }
+    }
+
+    @Suppress("unused")
+    fun copyToClipboard(text: String) {
+        runOnUiThread {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("LanXfer", text))
+        }
+    }
+
+    @Suppress("unused")
+    fun startTransferService() {
+        runOnUiThread {
+            val intent = Intent(this, TransferService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+        }
+    }
+
+    @Suppress("unused")
+    fun stopTransferService() {
+        runOnUiThread {
+            stopService(Intent(this, TransferService::class.java))
+        }
+    }
+
+    @Suppress("unused")
+    fun showNotification(title: String, body: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        val n = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, NOTIFY_CHANNEL_ID)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setAutoCancel(true)
+                .build()
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setAutoCancel(true)
+                .build()
+        }
+        nm.notify((System.currentTimeMillis() and 0x7FFF).toInt(), n)
+    }
+
+    @Suppress("unused")
+    fun openReceiveFolder() {
+        runOnUiThread {
+            try {
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(Uri.parse("content://com.android.externalstorage.documents/root/primary"), "vnd.android.document/root")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+            } catch (_: Exception) {
+                // Fallback: open Downloads UI if available
+                try {
+                    startActivity(Intent("android.intent.action.VIEW_DOWNLOADS"))
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    // ─── SAF Result Handling ────────────────────────────────────────────────
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != Activity.RESULT_OK || data == null) return
+
+        when (requestCode) {
+            REQ_PICK_FILES -> {
+                val uris = mutableListOf<Uri>()
+                data.clipData?.let { clip ->
+                    for (i in 0 until clip.itemCount) {
+                        clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                    }
+                } ?: data.data?.let { uris.add(it) }
+                if (uris.isNotEmpty()) {
+                    Thread {
+                        val staged = stageFileUris(uris)
+                        if (staged.isNotEmpty()) {
+                            nativeOnPickedPaths(staged.joinToString("\n"))
+                        }
+                    }.start()
+                }
+            }
+            REQ_PICK_FOLDER -> {
+                val treeUri = data.data ?: return
+                Thread {
+                    val stagedDir = stageTreeUri(treeUri)
+                    if (stagedDir != null) {
+                        nativeOnPickedPaths(stagedDir.absolutePath)
+                    }
+                }.start()
+            }
+        }
+    }
+
+    private fun stageFileUris(uris: List<Uri>): List<String> {
+        val sessionDir = File(cacheDir, "outbox/s_${System.currentTimeMillis()}").apply { mkdirs() }
+        val result = mutableListOf<String>()
+        val buf = ByteArray(256 * 1024)
+        for (uri in uris) {
+            val rawName = queryDisplayName(uri) ?: "file_${result.size}"
+            val safeName = sanitizeSegment(rawName)
+            var outFile = File(sessionDir, safeName)
+            var idx = 1
+            while (outFile.exists()) {
+                val dot = safeName.lastIndexOf('.')
+                outFile = if (dot > 0) {
+                    File(sessionDir, "${safeName.substring(0, dot)}_$idx${safeName.substring(dot)}")
+                } else {
+                    File(sessionDir, "${safeName}_$idx")
+                }
+                idx++
+            }
+            try {
+                contentResolver.openInputStream(uri)?.use { input ->
+                    outFile.outputStream().use { output ->
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            output.write(buf, 0, n)
+                        }
+                    }
+                }
+                if (outFile.exists()) result.add(outFile.absolutePath)
+            } catch (_: Exception) {
+                outFile.delete()
+            }
+        }
+        return result
+    }
+
+    private fun stageTreeUri(treeUri: Uri): File? {
+        val rootId = try {
+            DocumentsContract.getTreeDocumentId(treeUri)
+        } catch (_: Exception) {
+            return null
+        }
+        val rootName = sanitizeSegment(rootId.substringAfterLast(':').substringAfterLast('/').ifBlank { "Folder" })
+        val outRoot = File(cacheDir, "outbox/d_${System.currentTimeMillis()}/$rootName").apply { mkdirs() }
+        val buf = ByteArray(256 * 1024)
+        copyDocumentTreeRecursive(treeUri, rootId, outRoot, buf, 0)
+        return outRoot
+    }
+
+    private fun copyDocumentTreeRecursive(
+        treeUri: Uri,
+        docId: String,
+        targetDir: File,
+        buf: ByteArray,
+        depth: Int
+    ) {
+        if (depth > 32) return
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        try {
+            contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val childId = cursor.getString(0) ?: continue
+                    val name = sanitizeSegment(cursor.getString(1) ?: childId.substringAfterLast('/'))
+                    val mime = cursor.getString(2) ?: ""
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        val sub = File(targetDir, name).apply { mkdirs() }
+                        copyDocumentTreeRecursive(treeUri, childId, sub, buf, depth + 1)
+                    } else {
+                        val childUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+                        val outFile = File(targetDir, name)
+                        try {
+                            contentResolver.openInputStream(childUri)?.use { input ->
+                                outFile.outputStream().use { output ->
+                                    while (true) {
+                                        val n = input.read(buf)
+                                        if (n <= 0) break
+                                        output.write(buf, 0, n)
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {
+                            outFile.delete()
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun sanitizeSegment(name: String): String {
+        val cleaned = name.replace(Regex("[\\\\/:*?\"<>|\\x00-\\x1f]"), "_").trim()
+        return if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") "item" else cleaned
+    }
+
+    // ─── Permissions & MulticastLock ────────────────────────────────────────
 
     private fun requestLanPermissions() {
         val needed = mutableListOf<String>()
@@ -53,6 +319,18 @@ class MainActivity : NativeActivity() {
         }
     }
 
+    private fun ensureNotifyChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            val channel = NotificationChannel(
+                NOTIFY_CHANNEL_ID,
+                "LanXfer Alerts",
+                NotificationManager.IMPORTANCE_DEFAULT
+            )
+            nm.createNotificationChannel(channel)
+        }
+    }
+
     private fun acquireMulticastLock() {
         if (multicastLock == null) {
             val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
@@ -65,5 +343,11 @@ class MainActivity : NativeActivity() {
 
     private fun releaseMulticastLock() {
         multicastLock?.let { if (it.isHeld) it.release() }
+    }
+
+    companion object {
+        private const val REQ_PICK_FILES = 2001
+        private const val REQ_PICK_FOLDER = 2002
+        private const val NOTIFY_CHANNEL_ID = "lanxfer_alerts"
     }
 }
