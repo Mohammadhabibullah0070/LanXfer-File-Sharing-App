@@ -44,7 +44,22 @@ fn main() -> Result<()> {
             if let Some(mut first) = slint::Model::row_data(&model, 0)
                 && first.state == "transferring"
             {
-                first.progress = if first.progress >= 0.99 { 0.05 } else { first.progress + 0.01 };
+                let next_p = if first.progress >= 1.0 { 0.05 } else { (first.progress + 0.01).min(1.0) };
+                first.progress = next_p;
+                let total_gb = 3.8_f32;
+                let done_gb = total_gb * next_p;
+                let total_files = 120_u32;
+                let done_files = ((total_files as f32) * next_p).round() as u32;
+                let speed_mb_s = 84.2_f32;
+                let rem_bytes_mb = ((total_gb - done_gb).max(0.0)) * 1024.0;
+                let eta_s = (rem_bytes_mb / speed_mb_s).ceil() as u32;
+                first.bytes_label = format!("{done_gb:.1} GB / {total_gb:.1} GB").into();
+                first.files_label = format!("{done_files} / {total_files} files").into();
+                first.eta_label = if next_p >= 1.0 {
+                    "Almost done".into()
+                } else {
+                    format!("{eta_s}s left").into()
+                };
                 slint::Model::set_row_data(&model, 0, first);
             }
         },
