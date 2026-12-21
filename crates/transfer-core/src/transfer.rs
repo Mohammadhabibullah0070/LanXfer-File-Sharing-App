@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use tokio::fs::{self, File, OpenOptions};
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 use crate::config::{ConflictPolicy, EngineConfig};
@@ -68,6 +68,53 @@ async fn wait_if_paused(control: &TransferControl) -> Result<()> {
             return Err(CoreError::Cancelled);
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    if control.is_cancelled() {
+        return Err(CoreError::Cancelled);
+    }
+    Ok(())
+}
+
+async fn wait_if_paused_sync<W: AsyncWrite + Unpin>(
+    control: &TransferControl,
+    send: &mut W,
+    transfer_id: &str,
+    reporter: &mut ProgressReporter,
+    current_file: &str,
+) -> Result<()> {
+    if control.is_paused() {
+        reporter.emit(TransferState::Paused, current_file, true);
+        let _ = write_frame(
+            send,
+            &ControlMessage::Pause {
+                transfer_id: transfer_id.to_owned(),
+            },
+        )
+        .await;
+        let _ = send.flush().await;
+        while control.is_paused() {
+            if control.is_cancelled() {
+                let _ = write_frame(
+                    send,
+                    &ControlMessage::Cancel {
+                        transfer_id: transfer_id.to_owned(),
+                        reason: "cancelled while paused".into(),
+                    },
+                )
+                .await;
+                return Err(CoreError::Cancelled);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let _ = write_frame(
+            send,
+            &ControlMessage::Resume {
+                transfer_id: transfer_id.to_owned(),
+            },
+        )
+        .await;
+        let _ = send.flush().await;
+        reporter.emit(TransferState::Transferring, current_file, true);
     }
     if control.is_cancelled() {
         return Err(CoreError::Cancelled);
@@ -293,7 +340,7 @@ where
         let mut chunk_index: u64 = 0;
 
         while offset < file_size {
-            wait_if_paused(control).await?;
+            wait_if_paused_sync(control, send, transfer_id, &mut reporter, &rel_display).await?;
             let to_read = usize::try_from(file_size - offset)
                 .unwrap_or(chunk_size)
                 .min(chunk_size);
@@ -806,6 +853,12 @@ where
                             }
                         }
                         ControlMessage::FileFinalize { file_blake3, .. } => break file_blake3,
+                        ControlMessage::Pause { .. } => {
+                            reporter.emit(TransferState::Paused, &rel_display, true);
+                        }
+                        ControlMessage::Resume { .. } => {
+                            reporter.emit(TransferState::Transferring, &rel_display, true);
+                        }
                         ControlMessage::Cancel { .. } => {
                             store.set_state(&transfer_id, "cancelled")?;
                             return Err(CoreError::Cancelled);

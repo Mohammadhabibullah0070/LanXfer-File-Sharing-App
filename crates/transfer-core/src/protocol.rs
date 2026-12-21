@@ -105,6 +105,12 @@ pub enum ControlMessage {
         transfer_id: String,
         reason: String,
     },
+    Pause {
+        transfer_id: String,
+    },
+    Resume {
+        transfer_id: String,
+    },
 
     // --- Live encrypted pairing handshake (Phase 4) ---
     PairRequest {
@@ -145,6 +151,8 @@ fn msg_type_tag(msg: &ControlMessage) -> u8 {
         ControlMessage::Cancel { .. } => 19,
         ControlMessage::PairRequest { .. } => 20,
         ControlMessage::PairResult { .. } => 21,
+        ControlMessage::Pause { .. } => 22,
+        ControlMessage::Resume { .. } => 23,
     }
 }
 
