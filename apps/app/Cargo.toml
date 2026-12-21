@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 platform = { path = "../../crates/platform" }
+qrcode.workspace = true
 slint.workspace = true
 tokio.workspace = true
 tracing.workspace = true

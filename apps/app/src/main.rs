@@ -28,6 +28,49 @@ fn conflict_from_index(idx: i32) -> ConflictPolicy {
     }
 }
 
+/// Determine the primary outbound LAN IPv4 address without sending any packets.
+fn detect_local_lan_ip() -> Option<std::net::IpAddr> {
+    let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("8.8.8.8:80").ok()?;
+    let ip = sock.local_addr().ok()?.ip();
+    if ip.is_unspecified() {
+        None
+    } else {
+        Some(ip)
+    }
+}
+
+/// Render a crisp scannable QR code (black modules on white quiet zone) into a Slint Image.
+fn render_qr_image(payload: &str) -> Result<slint::Image> {
+    use qrcode::{Color, QrCode};
+    let code = QrCode::new(payload.as_bytes())
+        .map_err(|e| anyhow::anyhow!("QR encode failed: {e}"))?;
+    let modules = code.width();
+    let quiet = 4usize;
+    let total = modules + quiet * 2;
+    let scale = 6usize;
+    let size = (total * scale) as u32;
+    let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(size, size);
+    let slice = buf.make_mut_slice();
+    let white = slint::Rgba8Pixel { r: 255, g: 255, b: 255, a: 255 };
+    let black = slint::Rgba8Pixel { r: 17, g: 24, b: 39, a: 255 };
+    slice.fill(white);
+    for my in 0..modules {
+        for mx in 0..modules {
+            if code[(mx, my)] == Color::Dark {
+                for dy in 0..scale {
+                    let y = (my + quiet) * scale + dy;
+                    for dx in 0..scale {
+                        let x = (mx + quiet) * scale + dx;
+                        slice[y * (size as usize) + x] = black;
+                    }
+                }
+            }
+        }
+    }
+    Ok(slint::Image::from_rgba8(buf))
+}
+
 fn new_tx_id() -> String {
     let ns = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -245,7 +288,10 @@ fn main() -> Result<()> {
             if let Ok(mut p) = port_state.lock() {
                 *p = local_port;
             }
-            let listen_text = format!("0.0.0.0:{local_port}");
+            let listen_text = match detect_local_lan_ip() {
+                Some(ip) => format!("{ip}:{local_port}"),
+                None => format!("0.0.0.0:{local_port}"),
+            };
             let short_id: String = id.fingerprint_hex().chars().take(8).collect();
             let _mdns = discovery::advertise(&dev_name, &short_id, local_port).ok();
 
@@ -620,7 +666,7 @@ fn main() -> Result<()> {
         });
     }
 
-    // Real QR pairing offer
+    // Real QR pairing offer (real LAN IP + scannable QR bitmap)
     {
         let weak = ui.as_weak();
         let id = identity.clone();
@@ -630,7 +676,8 @@ fn main() -> Result<()> {
         ui.on_generate_qr_clicked(move || {
             let port = port_state.lock().map(|p| *p).unwrap_or(0);
             let addrs = if port > 0 {
-                vec![SocketAddr::from(([0, 0, 0, 0], port))]
+                let ip = detect_local_lan_ip().unwrap_or(std::net::IpAddr::from([127, 0, 0, 1]));
+                vec![SocketAddr::new(ip, port)]
             } else {
                 vec![]
             };
@@ -638,8 +685,17 @@ fn main() -> Result<()> {
                 && let Ok(payload) = offer.encode_qr_payload()
                 && let Some(ui) = weak.upgrade()
             {
+                match render_qr_image(&payload) {
+                    Ok(img) => {
+                        ui.set_qr_image(img);
+                        ui.set_has_qr_image(true);
+                    }
+                    Err(err) => {
+                        toast(format!("QR render error: {err}"));
+                    }
+                }
                 ui.set_qr_payload(payload.into());
-                toast("Generated 120s pairing offer".into());
+                toast("Generated scannable 120s QR code".into());
             }
         });
     }

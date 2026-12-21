@@ -41,8 +41,10 @@ export component MainWindow inherits Window {
     in property <string> discovery-hint: "";
     in property <[PeerItem]> peers: [];
 
-    // Live QR pairing offer (real 120s token)
-    in property <string> qr-payload: "Click 'Generate pairing offer' to create a 2-minute encrypted invite.";
+    // Live QR pairing offer (real 120s token + scannable QR bitmap)
+    in property <bool> has-qr-image: false;
+    in property <image> qr-image;
+    in property <string> qr-payload: "Click 'Generate pairing offer' to create a 2-minute scannable QR code.";
 
     // Send files
     in-out property <string> target-addr: "";
@@ -466,12 +468,31 @@ export component MainWindow inherits Window {
                                 text: "Generate a single-use pairing code containing your TLS 1.3 fingerprint and reachable LAN port.";
                                 color: Tokens.text-secondary; font-size: Tokens.font-small; wrap: word-wrap;
                             }
+                            if root.has-qr-image: HorizontalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 248px;
+                                    height: 248px;
+                                    border-radius: 16px;
+                                    background: #ffffff;
+                                    border-width: 1px;
+                                    border-color: Tokens.border;
+                                    Image {
+                                        source: root.qr-image;
+                                        width: 220px;
+                                        height: 220px;
+                                        image-rendering: pixelated;
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                    }
+                                }
+                            }
                             Rectangle {
                                 border-radius: Tokens.r-inner; background: Tokens.surface-soft;
                                 border-width: 1px; border-color: Tokens.border;
                                 VerticalLayout {
-                                    padding: 14px;
-                                    Text { text: root.qr-payload; color: Tokens.text-primary; font-size: 11px; wrap: word-wrap; }
+                                    padding: 12px;
+                                    Text { text: root.qr-payload; color: Tokens.text-muted; font-size: 10px; wrap: word-wrap; }
                                 }
                             }
                             HorizontalLayout {
