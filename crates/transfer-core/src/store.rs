@@ -451,13 +451,12 @@ impl TransferStore {
         Ok(out)
     }
 
-    /// Delete completed, failed, cancelled, and declined transfers from local history.
+    /// Delete all transfer history records (including stale interrupted rows).
     pub fn clear_history(&self) -> Result<usize> {
         let conn = self.lock_conn()?;
-        let deleted = conn.execute(
-            "DELETE FROM transfers WHERE state IN ('completed', 'failed', 'cancelled', 'declined')",
-            [],
-        )?;
+        conn.execute("DELETE FROM verified_chunks", [])?;
+        conn.execute("DELETE FROM transfer_entries", [])?;
+        let deleted = conn.execute("DELETE FROM transfers", [])?;
         Ok(deleted)
     }
 
