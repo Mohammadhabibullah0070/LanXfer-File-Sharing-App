@@ -3845,6 +3845,8 @@ name = "platform"
 version = "0.1.0"
 dependencies = [
  "rfd",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "transfer-core",
 ]

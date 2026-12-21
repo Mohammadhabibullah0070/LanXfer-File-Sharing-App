@@ -68,8 +68,13 @@
   - [x] Generalized batch transfer engine (`send_batch_stream` / `recv_batch_stream`) powering both QUIC and full Framed TCP+TLS batch transfers (`send_batch_tcp` / `recv_batch_tcp`)
   - [x] `cargo test --workspace` — **26 passed, 0 failed, 1 ignored** (all 9 `phase4_security` tests passed incl. TCP+TLS batch, live QR pairing, SPAKE2 PAKE)
   - [x] `cargo ndk -t arm64-v8a --platform 26 check -p transfer-core` — **PASS** (2.37s)
-- [ ] **Phase 5 — Windows Desktop Application** *(Next — awaiting approval)*
-- [ ] **Phase 6 — Android Application**
+- [x] **Phase 5 — Windows Desktop Application** *(Complete; awaiting approval for Phase 6)*
+  - [x] Expanded `platform/src/lib.rs` (`app_data_dir`, `default_receive_dir`, `default_device_name`, persistent `load_or_create_identity`)
+  - [x] Built polished 6-screen Slint `1.19.1` UI (`Nearby Devices`, `Send Files`, `Incoming`, `Activity`, `History`, `Settings`, light/dark themes, `AboutSlint` attribution)
+  - [x] Wired live background Tokio runtime, QUIC + TLS 1.3 listener, mDNS advertising/scanning, QR offer generator, throttled progress bar, pause/resume/cancel controls, conflict policy selector, SQLite history & trusted devices
+  - [x] `cargo build --release -p lan-transfer-app` — **PASS** (`22.9 MB` standalone exe)
+  - [x] Release launch smoke test — **PASS** (`AliveAfter3s=True`, `WindowTitle=LAN File Transfer`)
+- [ ] **Phase 6 — Android Application** *(Next — awaiting approval)*
 - [ ] **Phase 7 — iOS Application**
 - [ ] **Phase 8 — Hardening and Release**
 

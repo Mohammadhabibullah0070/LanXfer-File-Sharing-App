@@ -1,13 +1,102 @@
-//! Platform abstractions (Phase 2 feasibility spike: desktop file/folder pickers).
+//! Platform abstractions for desktop & mobile hosts.
+//! Active focus: Windows (`ADR-011`). Clean trait/function boundaries keep Android/macOS/Linux
+//! integration straightforward without changing `transfer-core`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use transfer_core::identity::{DeviceIdentity, fingerprint_of_cert};
 
 #[derive(Debug, Error)]
 pub enum PlatformError {
     #[error("file picker not supported on this platform")]
     UnsupportedPicker,
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("serialization error: {0}")]
+    Serialization(#[from] serde_json::Error),
+    #[error("identity error: {0}")]
+    Identity(String),
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredIdentity {
+    cert_der: Vec<u8>,
+    key_pkcs8_der: Vec<u8>,
+}
+
+/// Default application-private data directory (SQLite DB, identity, staging).
+pub fn app_data_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(base) = std::env::var_os("LOCALAPPDATA") {
+            return PathBuf::from(base).join("LanXfer");
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(base) = std::env::var_os("XDG_DATA_HOME") {
+            return PathBuf::from(base).join("lanxfer");
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home).join(".local/share/lanxfer");
+        }
+    }
+    std::env::temp_dir().join("lanxfer-data")
+}
+
+/// Default destination directory for received files.
+pub fn default_receive_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            return PathBuf::from(profile).join("Downloads").join("LanXfer");
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home).join("Downloads/LanXfer");
+        }
+    }
+    std::env::temp_dir().join("lanxfer-received")
+}
+
+/// Human-friendly default device name.
+pub fn default_device_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| format!("LanXfer-{}", std::env::consts::OS))
+}
+
+/// Load the persistent Ed25519 device identity from `data_dir`, or generate & save one.
+/// Note: OS-native Keystore / Credential Manager backend is tracked for hardening.
+pub fn load_or_create_identity(
+    data_dir: &Path,
+    device_name: &str,
+) -> Result<DeviceIdentity, PlatformError> {
+    std::fs::create_dir_all(data_dir)?;
+    let path = data_dir.join("identity.json");
+    if path.exists() {
+        let bytes = std::fs::read(&path)?;
+        let stored: StoredIdentity = serde_json::from_slice(&bytes)?;
+        let fingerprint = fingerprint_of_cert(&stored.cert_der);
+        return Ok(DeviceIdentity {
+            cert_der: stored.cert_der,
+            key_pkcs8_der: stored.key_pkcs8_der,
+            fingerprint,
+        });
+    }
+    let id = DeviceIdentity::generate(device_name)
+        .map_err(|e| PlatformError::Identity(e.to_string()))?;
+    let stored = StoredIdentity {
+        cert_der: id.cert_der.clone(),
+        key_pkcs8_der: id.key_pkcs8_der.clone(),
+    };
+    let json = serde_json::to_vec_pretty(&stored)?;
+    std::fs::write(&path, json)?;
+    Ok(id)
 }
 
 /// Open a native file picker and return selected files.
