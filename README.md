@@ -1,50 +1,104 @@
-# Cross-Platform LAN File Transfer
+# LanXfer
 
-A production-grade, peer-to-peer LAN file transfer application built with a shared Rust engine and native **Slint** UI targeting **Windows, macOS, Linux, Android, and iOS**.
+A fast, private LAN file transfer app built in Rust and Slint. Send files and folders straight between devices on the same Wi-Fi or Ethernet network—no cloud, no accounts, no relay servers.
 
-> **Current Status:** Phase 1 (Research & Architecture) complete. **Awaiting explicit approval before Phase 2.** No application source code has been created yet.
+## What it does
 
----
+- **Direct encrypted transfers.** Everything runs over QUIC + TLS 1.3 (`quinn` / `rustls`) with a framed TCP+TLS fallback in the shared engine. Every chunk and every completed file is checked with BLAKE3.
+- **No internet required.** Devices find each other locally over mDNS (`mdns-sd`), or you can type an `IP:port` directly.
+- **Handles real folders and large files.** Streams in bounded chunks to `.part` files, saves verified chunk checkpoints in SQLite, preserves nested and empty directories, and renames atomically once complete.
+- **Both sides stay in sync.** Pause, resume, or cancel from either the sender or the receiver and both screens update together.
+- **Explicit approval & pairing.** Incoming transfers ask before saving. You can also pair devices using a 120-second QR code or invite string, pin their TLS 1.3 fingerprint, and revoke trusted devices anytime.
+- **Conflict policies.** Choose *Ask*, *Keep Both*, *Skip Existing*, or *Replace Existing* right from Settings—updates the receiver live.
+- **Android storage done properly.** Uses Android's Storage Access Framework for picking files/folders and choosing a persistent custom save folder so received files show up in Files and Gallery.
 
-## Key Capabilities (Planned)
+## Platform status
 
-- **Direct LAN transfers** over Wi-Fi, Ethernet, mixed networks, and USB tethering (no cloud, accounts, or relay servers).
-- **Large files & folders:** Single/multiple files, deeply nested folders, empty directories, and files ≥ 1 TiB using bounded streaming I/O (target < 150 MB incremental engine memory).
-- **Secure by default:** TLS 1.3 mutual authentication (`rustls` + `ring`), persistent Ed25519 device identity pinning, QR pairing (default), optional PAKE PIN pairing, no plaintext mode.
-- **Reliable & resumable:** SQLite WAL checkpoints, `.part` staging, per-chunk and full-file BLAKE3 verification, atomic rename, safe conflict handling.
-- **Dual transport abstraction:** QUIC (`quinn`) primary with framed TCP + TLS 1.3 fallback sharing the same wire protocol.
+| Platform | Status | Notes |
+| --- | --- | --- |
+| **Windows (x64)** | Working & tested | Release `.exe`, drag-and-drop, Credential Manager (DPAPI), toast notifications, zip packaging |
+| **Android (arm64-v8a)** | Working & tested | Tested on physical Xiaomi hardware; real two-way Wi-Fi transfers with Windows |
+| **macOS (arm64)** | CI build configured | Built on GitHub Actions `macos-latest` (unsigned `.dmg`) |
+| **iOS** | Compile check in CI | `transfer-core` and `platform` checked for device & simulator targets |
+| **Linux** | Not yet tested | Core crate targets Linux; desktop packaging not verified yet |
 
----
+## Layout
 
-## Documentation Index
+```text
+Cargo.toml                 Workspace root (MSRV 1.95)
+crates/
+  transfer-core/           Protocol, QUIC/TCP+TLS transports, mDNS, pairing, SQLite store, streaming engine
+  platform/                Data dirs, device identity, Credential Manager, desktop dialogs & notifications
+  transfer-cli/            Headless CLI for testing, discovery checks, and benchmarks
+apps/
+  app/                     Desktop GUI (Slint) — also hosts the shared UI under apps/app/ui/
+  android/                 Android cdylib + Gradle wrapper (reuses the same Slint UI)
+scripts/                   Windows packaging, WiX spec, and Android build script
+.github/workflows/ci.yml   CI builds for Windows, macOS/iOS, and Android
+```
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — Workspace layout, dependency matrix, protocol, state machine, SQLite schema, memory strategy, platform integration, testing, and risks.
-- [SECURITY.md](SECURITY.md) — Threat model, trust boundaries, pairing modes, cryptography, filesystem security, and privacy commitments.
-- [DECISIONS.md](DECISIONS.md) — Architectural decision records (ADR-001 through ADR-010).
-- [PROGRESS.md](PROGRESS.md) — Environment audit, phase tracker, verification status, and blockers.
+## Build & run
 
----
+Requires Rust `1.95+` (needed by `slint 1.19`).
 
-## Prerequisites for Phase 2 (Windows Host)
+### Windows
 
-The initial environment audit found no Rust or platform build SDKs installed yet. Before starting Phase 2 on this machine:
+```powershell
+cargo build --release -p lan-transfer-app -p transfer-cli
+.\target\release\lan-transfer-app.exe
+```
 
-1. **Git:** Already installed (`2.49.0`). Initialize repository when ready.
-2. **Rust stable (≥ 1.89):** Install via `rustup` (required by `rusqlite 0.44`).
-3. **MSVC Build Tools:** Install Visual Studio Build Tools ("Desktop development with C++") and Windows SDK.
-4. **Optional for Android spike:** JDK 17+, Android SDK/NDK, `cargo-ndk`.
-5. **Optional for benchmarks / security checks:** `iperf3`, `cargo-audit`, `cargo-deny`.
-6. **macOS / iOS builds:** Require a macOS host with Xcode or CI (`macos-latest`).
+To create a portable zip in `dist/`:
 
----
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1
+```
 
-## Development Phases
+### Android
 
-1. **Phase 1 — Research and architecture** *(Complete)*
-2. **Phase 2 — Feasibility spike** *(Next — awaiting approval)*
-3. **Phase 3 — Core engine and CLI**
-4. **Phase 4 — Networking, discovery, and security**
-5. **Phase 5 — Desktop applications**
-6. **Phase 6 — Android application**
-7. **Phase 7 — iOS application**
-8. **Phase 8 — Hardening and release**
+Requires JDK 17, Android SDK (API 36), **NDK r30 (`30.0.16248370`)**, Gradle 8.10.2, and `cargo-ndk`:
+
+```powershell
+rustup target add aarch64-linux-android
+cargo install cargo-ndk --locked
+powershell -ExecutionPolicy Bypass -File scripts/build-android.ps1
+```
+
+The APK ends up at `apps/android/android/app/build/outputs/apk/debug/app-debug.apk`.
+
+### CLI quick checks
+
+```powershell
+cargo run -p transfer-cli -- identity
+cargo run -p transfer-cli -- discover
+cargo run --release -p transfer-cli -- selftest --size-mb 32
+cargo run --release -p transfer-cli -- bench --size-mb 64
+```
+
+### Tests
+
+```powershell
+cargo test --workspace
+```
+
+All 30 workspace tests pass (unit tests, resume/corruption checks, paginated manifests, path-safety/conflict checks, security/pairing tests, and 4-way sender/receiver pause-resume QUIC tests). The 10,000 small-file stress test is marked `#[ignore]` so normal runs stay fast—run it with `cargo test --release -- --ignored`.
+
+## Pairing two devices
+
+1. Open **Pair** on device A and tap **Generate pairing offer**.
+2. Tap **Copy invite code** (or scan the QR code and copy the text).
+3. On device B, open **Pair → Accept a pairing invite**, paste the code, and tap **Pair now**.
+
+Both devices verify the TLS 1.3 fingerprint and save each other under **Settings → Trusted devices**.
+
+## Known limitations
+
+- No in-app camera QR scanner on Android yet (use paste invite code for now).
+- Android identity key currently lives in app-private storage (`allowBackup="false"`) rather than hardware-backed Keystore.
+- Windows `.msi` requires WiX Toolset v4+ (`scripts/lanxfer.wxs` is included); Android builds are currently debug-signed APKs.
+- macOS/iOS builds from CI are unsigned; real iPhone Bonjour and background behavior still need testing on physical Apple hardware.
+- `rustls 0.23` currently uses `ring`, which emits upstream deprecation warnings about post-quantum support.
+
+## License
+
+Dual-licensed under [MIT](https://opensource.org/licenses/MIT) or [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0).

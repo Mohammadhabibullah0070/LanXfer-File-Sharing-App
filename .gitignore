@@ -11,3 +11,6 @@ apps/android/android/app/src/main/jniLibs/
 *.db-shm
 .DS_Store
 Thumbs.db
+DECISIONS.md
+PROGRESS.md
+SECURITY.md
