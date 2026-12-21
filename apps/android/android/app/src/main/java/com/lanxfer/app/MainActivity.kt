@@ -514,6 +514,13 @@ class MainActivity : NativeActivity() {
     }
 
     companion object {
+        init {
+            // Register liblanxfer_android.so with the Java classloader so Kotlin `external fun`
+            // callbacks (nativeOnPickedPaths, nativeOnDestFolderChanged) resolve cleanly.
+            // NativeActivity's internal dlopen() does not register libraries for JNI lookup.
+            System.loadLibrary("lanxfer_android")
+        }
+
         private const val REQ_PICK_FILES = 2001
         private const val REQ_PICK_FOLDER = 2002
         private const val REQ_PICK_DEST = 2003
