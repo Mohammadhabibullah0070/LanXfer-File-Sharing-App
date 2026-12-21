@@ -79,9 +79,15 @@
   - [x] Live GUI ↔ CLI mDNS discovery verified (`transfer-cli discover` found running `C4LYPSO [windows]` over IPv4 & IPv6)
   - [x] Packaged portable release archive via `scripts/package-windows.ps1` → `dist/lanxfer-windows-x64.zip` (**14.9 MB**)
   - [x] Merged polished **Direction B — Warm Everyday** UI (`tokens.slint`, `icons.slint`, `components.slint`, adaptive sidebar/bottom-nav, floating toast, cancel guard, clickable visibility pill, zero mocks/scenarios) into `apps/app/` (`lan-transfer-app.exe`)
-- [ ] **Phase 6 — Android Application** *(Next — awaiting approval)*
-- [ ] **Phase 7 — iOS Application**
-- [ ] **Phase 8 — Hardening and Release**
+- [x] **Phase 6 — Android Application** *(APK built & verified; awaiting real-device test)*
+  - [x] Created `apps/android/` (`cdylib` reusing `apps/app/ui/main.slint` Direction B UI + `transfer-core` + `platform` + `qrcode`, excluded from desktop workspace checks)
+  - [x] Gated desktop-only `rfd` dependency under desktop `cfg(target_os)` in `crates/platform/Cargo.toml`
+  - [x] Created Gradle project shell `apps/android/android/` with `AndroidManifest.xml` (`INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, `NEARBY_WIFI_DEVICES`, `ACCESS_LOCAL_NETWORK`, `POST_NOTIFICATIONS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`), Kotlin `MainActivity` (`MulticastLock` + runtime permissions), and `TransferService`
+  - [x] Installed portable Gradle `8.10.2` and verified `scripts/build-android.ps1`
+  - [x] Built `liblanxfer_android.so` (`arm64-v8a`, **32.8 MB**) via `cargo-ndk` (0 errors)
+  - [x] Built real installable **`app-debug.apk` (33.6 MB)** via `gradle assembleDebug` (0 errors)
+  - [ ] Real Android device testing (no device attached via `adb` yet)
+- [ ] **Phase 7 — Hardening and Release** *(Next — awaiting approval)*
 
 ---
 

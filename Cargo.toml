@@ -7,6 +7,7 @@ members = [
     "apps/app",
     "apps/ui-preview",
 ]
+exclude = ["apps/android"]
 
 [workspace.package]
 version = "0.1.0"
