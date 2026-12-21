@@ -465,108 +465,111 @@ export component MainWindow inherits Window {
                 }
 
                 // ─── 2: Incoming (Real Consent Gate) ────────────────────────
-                if root.active-screen == 2: VerticalLayout {
-                    spacing: 16px;
+                if root.active-screen == 2: ScrollView {
                     vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 16px;
 
-                    if root.pending-incoming: WarmCard {
-                        emphasized: false;
-                        border-override: Tokens.accent;
-                        VerticalLayout {
-                            padding: 22px; spacing: 12px;
-                            Text { text: "Incoming transfer approval required"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; wrap: word-wrap; }
-                            Text { text: root.pending-incoming-summary; color: Tokens.text-secondary; font-size: Tokens.font-body; wrap: word-wrap; }
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Text { text: "Save to: " + root.dest-dir; color: Tokens.text-muted; font-size: Tokens.font-small; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                                PillButton { compact: true; icon: "folder"; label: "Change folder"; clicked => { root.pick-dest-clicked(); } }
-                            }
-                            HorizontalLayout {
-                                spacing: 12px;
-                                PillButton { variant: "danger"; icon: "close"; label: "Decline"; horizontal-stretch: 1; clicked => { root.decline-incoming-clicked(); } }
-                                PillButton { variant: "primary"; icon: "check"; label: "Accept"; horizontal-stretch: 1; clicked => { root.accept-incoming-clicked(); } }
-                            }
-                        }
-                    }
-
-                    WarmCard {
-                        VerticalLayout {
-                            padding: 20px; spacing: 10px;
-                            Text { text: "Receiver status"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
-                            Text { text: root.incoming-status; color: Tokens.accent; font-size: Tokens.font-body; wrap: word-wrap; }
-                            Text { text: "Listening on: " + root.listen-addr; color: Tokens.text-secondary; font-size: Tokens.font-small; }
-                            Text { text: "Save folder: " + root.dest-dir; color: Tokens.text-muted; font-size: Tokens.font-small; wrap: word-wrap; }
-                            Rectangle {
-                                border-radius: Tokens.r-inner; background: Tokens.surface-soft;
-                                VerticalLayout {
-                                    padding: 12px; spacing: 4px;
-                                    Text { text: "DEVICE FINGERPRINT (BLAKE3)"; color: Tokens.text-muted; font-size: 10px; font-weight: 700; }
-                                    Text { text: root.device-fingerprint; color: Tokens.text-secondary; font-size: 11px; wrap: word-wrap; }
+                        if root.pending-incoming: WarmCard {
+                            emphasized: false;
+                            border-override: Tokens.accent;
+                            VerticalLayout {
+                                padding: 20px; spacing: 12px;
+                                Text { text: "Incoming transfer approval required"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; wrap: word-wrap; }
+                                Text { text: root.pending-incoming-summary; color: Tokens.text-secondary; font-size: Tokens.font-body; wrap: word-wrap; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Save to: " + root.dest-dir; color: Tokens.text-muted; font-size: Tokens.font-small; vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; overflow: elide; }
+                                    PillButton { compact: true; icon: "folder"; label: root.is-compact ? "Folder" : "Change folder"; clicked => { root.pick-dest-clicked(); } }
+                                }
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    PillButton { variant: "danger"; icon: "close"; label: "Decline"; horizontal-stretch: 1; clicked => { root.decline-incoming-clicked(); } }
+                                    PillButton { variant: "primary"; icon: "check"; label: "Accept"; horizontal-stretch: 1; clicked => { root.accept-incoming-clicked(); } }
                                 }
                             }
                         }
-                    }
-                    Rectangle { vertical-stretch: 1; }
-                }
 
-                // ─── 3: Pair (Real 120s Token) ──────────────────────────────
-                if root.active-screen == 3: VerticalLayout {
-                    spacing: 16px;
-                    vertical-stretch: 1;
-
-                    WarmCard {
-                        VerticalLayout {
-                            padding: 22px; spacing: 14px;
-                            HorizontalLayout {
-                                alignment: space-between;
-                                Text { text: "Pairing invitation"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
-                                StatusBadge { icon: "shield"; label: "120s TTL"; tone: "accent"; }
-                            }
-                            Text {
-                                text: "Generate a single-use pairing code containing your TLS 1.3 fingerprint and reachable LAN port.";
-                                color: Tokens.text-secondary; font-size: Tokens.font-small; wrap: word-wrap;
-                            }
-                            if root.has-qr-image: HorizontalLayout {
-                                alignment: center;
+                        WarmCard {
+                            VerticalLayout {
+                                padding: 18px; spacing: 10px;
+                                Text { text: "Receiver status"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
+                                Text { text: root.incoming-status; color: Tokens.accent; font-size: Tokens.font-body; wrap: word-wrap; }
+                                Text { text: "Listening on: " + root.listen-addr; color: Tokens.text-secondary; font-size: Tokens.font-small; wrap: char-wrap; }
+                                Text { text: "Save folder: " + root.dest-dir; color: Tokens.text-muted; font-size: Tokens.font-small; wrap: char-wrap; }
                                 Rectangle {
-                                    width: 248px;
-                                    height: 248px;
-                                    border-radius: 16px;
-                                    background: #ffffff;
-                                    border-width: 1px;
-                                    border-color: Tokens.border;
-                                    Image {
-                                        source: root.qr-image;
-                                        width: 220px;
-                                        height: 220px;
-                                        image-rendering: pixelated;
-                                        x: (parent.width - self.width) / 2;
-                                        y: (parent.height - self.height) / 2;
+                                    border-radius: Tokens.r-inner; background: Tokens.surface-soft;
+                                    VerticalLayout {
+                                        padding: 12px; spacing: 4px;
+                                        Text { text: "DEVICE FINGERPRINT (BLAKE3)"; color: Tokens.text-muted; font-size: 10px; font-weight: 700; }
+                                        Text { text: root.device-fingerprint; color: Tokens.text-secondary; font-size: 11px; wrap: char-wrap; }
                                     }
                                 }
                             }
-                            Rectangle {
-                                border-radius: Tokens.r-inner; background: Tokens.surface-soft;
-                                border-width: 1px; border-color: Tokens.border;
-                                VerticalLayout {
-                                    padding: 12px;
-                                    Text { text: root.qr-payload; color: Tokens.text-muted; font-size: 10px; wrap: word-wrap; }
+                        }
+                    }
+                }
+
+                // ─── 3: Pair (Real 120s Token) ──────────────────────────────
+                if root.active-screen == 3: ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 16px;
+
+                        WarmCard {
+                            VerticalLayout {
+                                padding: 18px; spacing: 14px;
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    spacing: 8px;
+                                    Text { text: "Pairing invitation"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; horizontal-stretch: 1; min-width: 0px; overflow: elide; vertical-alignment: center; }
+                                    StatusBadge { icon: "shield"; label: "120s TTL"; tone: "accent"; }
                                 }
-                            }
-                            if !root.is-compact: HorizontalLayout {
-                                alignment: start;
-                                spacing: 10px;
-                                PillButton { variant: "primary"; icon: "qr"; label: "Generate pairing offer"; clicked => { root.generate-qr-clicked(); } }
-                                PillButton { icon: "file"; label: "Copy invite code"; clicked => { root.copy-qr-clicked(); } }
-                            }
-                            if root.is-compact: VerticalLayout {
-                                spacing: 10px;
-                                PillButton { variant: "primary"; icon: "qr"; label: "Generate pairing offer"; clicked => { root.generate-qr-clicked(); } }
-                                PillButton { icon: "file"; label: "Copy invite code"; clicked => { root.copy-qr-clicked(); } }
+                                Text {
+                                    text: "Generate a single-use pairing code containing your TLS 1.3 fingerprint and reachable LAN port.";
+                                    color: Tokens.text-secondary; font-size: Tokens.font-small; wrap: word-wrap;
+                                }
+                                if root.has-qr-image: HorizontalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 248px;
+                                        height: 248px;
+                                        border-radius: 16px;
+                                        background: #ffffff;
+                                        border-width: 1px;
+                                        border-color: Tokens.border;
+                                        Image {
+                                            source: root.qr-image;
+                                            width: 220px;
+                                            height: 220px;
+                                            image-rendering: pixelated;
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    border-radius: Tokens.r-inner; background: Tokens.surface-soft;
+                                    border-width: 1px; border-color: Tokens.border;
+                                    VerticalLayout {
+                                        padding: 12px;
+                                        Text { text: root.qr-payload; color: Tokens.text-muted; font-size: 10px; wrap: char-wrap; }
+                                    }
+                                }
+                                if !root.is-compact: HorizontalLayout {
+                                    alignment: start;
+                                    spacing: 10px;
+                                    PillButton { variant: "primary"; icon: "qr"; label: "Generate pairing offer"; clicked => { root.generate-qr-clicked(); } }
+                                    PillButton { icon: "file"; label: "Copy invite code"; clicked => { root.copy-qr-clicked(); } }
+                                }
+                                if root.is-compact: VerticalLayout {
+                                    spacing: 10px;
+                                    PillButton { variant: "primary"; icon: "qr"; label: "Generate pairing offer"; clicked => { root.generate-qr-clicked(); } }
+                                    PillButton { icon: "file"; label: "Copy invite code"; clicked => { root.copy-qr-clicked(); } }
+                                }
                             }
                         }
                     }
-                    Rectangle { vertical-stretch: 1; }
                 }
 
                 // ─── 4: Transfers (Live ProgressSnapshot) ───────────────────
@@ -707,7 +710,7 @@ export component MainWindow inherits Window {
                                 Text { text: "Device name: " + root.device-name; color: Tokens.text-secondary; font-size: Tokens.font-body; }
                                 HorizontalLayout {
                                     spacing: 10px;
-                                    Text { text: "Save to: " + root.dest-dir; color: Tokens.text-secondary; font-size: Tokens.font-small; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; }
+                                    Text { text: "Save to: " + root.dest-dir; color: Tokens.text-secondary; font-size: Tokens.font-small; horizontal-stretch: 1; min-width: 0px; vertical-alignment: center; wrap: char-wrap; }
                                     PillButton { compact: true; icon: "folder"; label: "Change"; clicked => { root.pick-dest-clicked(); } }
                                 }
                                 if !root.is-compact: HorizontalLayout {
