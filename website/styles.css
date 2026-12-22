@@ -33,6 +33,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html {
   scroll-behavior: smooth;
 }
@@ -161,6 +165,8 @@ code {
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .badge.small {
@@ -460,6 +466,12 @@ td small {
   gap: 10px;
 }
 
+.web-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
 /* Responsive */
 @media (max-width: 720px) {
   .hero {
@@ -471,6 +483,11 @@ td small {
   .tips-grid,
   .web-grid {
     grid-template-columns: 1fr;
+  }
+
+  .topbar-actions .pill-btn {
+    padding: 0 11px;
+    font-size: 13px;
   }
 
   .pair-banner {
@@ -505,12 +522,6 @@ td small {
   font-size: clamp(1.8rem, 4.5vw, 2.7rem);
   line-height: 1.12;
   letter-spacing: -0.02em;
-}
-
-.web-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
 }
 
 .card-head {
@@ -593,16 +604,26 @@ td small {
   border-radius: 14px;
   border: 1px solid var(--border);
   line-height: 0;
+  max-width: 100%;
+}
+
+.qr-box svg {
+  display: block;
+  width: 210px;
+  height: 210px;
+  max-width: 100%;
+  height: auto;
 }
 
 .join-form {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
 .text-input {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 140px;
+  min-width: 120px;
   height: 42px;
   padding: 0 14px;
   border-radius: 12px;
