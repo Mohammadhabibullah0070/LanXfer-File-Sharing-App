@@ -487,6 +487,8 @@ fn main() -> Result<()> {
                                 }
                             }
                             let _ = send.finish();
+                            // Keep connection alive until peer reads PairResult and closes.
+                            let _ = tokio::time::timeout(Duration::from_secs(2), conn.closed()).await;
                         }
                         ControlMessage::BatchOffer {
                             transfer_id,

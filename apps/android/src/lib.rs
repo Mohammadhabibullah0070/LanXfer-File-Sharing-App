@@ -589,6 +589,7 @@ fn android_main(app: slint::android::AndroidApp) {
                     if let Some(ui) = w.upgrade() {
                         ui.set_pair_invite_input(raw.into());
                         ui.invoke_pair_with_code_clicked();
+                        ui.set_pair_invite_input("".into());
                     }
                 });
             }
@@ -732,6 +733,8 @@ fn android_main(app: slint::android::AndroidApp) {
                                 }
                             }
                             let _ = send.finish();
+                            // Keep connection alive until peer reads PairResult and closes.
+                            let _ = tokio::time::timeout(Duration::from_secs(2), conn.closed()).await;
                         }
                         ControlMessage::BatchOffer {
                             transfer_id,
