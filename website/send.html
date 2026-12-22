@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LanXfer Web — Share Files in Browser (No Install)</title>
+  <meta name="description" content="Connect two devices with a 4-digit code or QR scan and transfer files directly peer-to-peer in your browser—no install required." />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230F766E'/%3E%3Cpath d='M16 26h26m-6-6 7 6-7 6M48 38H22m6-6-7 6 7 6' fill='none' stroke='%23fff' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
+  <script src="send.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a href="/" class="brand">
+        <span class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 9h12M13 5l4 4-4 4M19 15H7M11 11l-4 4 4 4" />
+          </svg>
+        </span>
+        <span class="brand-text">
+          <strong>LanXfer Web</strong>
+          <small>No install &bull; Peer&#8209;to&#8209;Peer</small>
+        </span>
+      </a>
+      <div class="topbar-actions">
+        <a href="/" class="pill-btn ghost">Download App</a>
+        <button id="theme-toggle" class="pill-btn ghost" type="button" aria-label="Toggle light or dark theme">
+          <span id="theme-label">Light</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container web-main">
+    <section class="web-hero">
+      <span id="conn-badge" class="badge">Starting secure session&hellip;</span>
+      <h1>Share files without installing anything.</h1>
+      <p class="subtitle">
+        Scan the QR code with your phone camera, or enter the 4&#8209;digit code on your other device. Files go directly between browsers over encrypted WebRTC.
+      </p>
+    </section>
+
+    <!-- Not connected: Host / Join cards -->
+    <section id="connect-grid" class="web-grid">
+      <div class="card">
+        <div class="card-head">
+          <h2>This device</h2>
+          <span class="badge small">10 min</span>
+        </div>
+        <p class="muted-small">Scan this QR code with your phone camera to connect right away, or share the 4&#8209;digit code.</p>
+
+        <button id="copy-pin-btn" class="pin-box" type="button" title="Click to copy 4-digit code">
+          <small>4-DIGIT CODE &bull; CLICK TO COPY</small>
+          <strong id="my-pin">----</strong>
+        </button>
+
+        <div class="btn-row">
+          <button id="new-pin-btn" class="pill-btn primary" type="button">New code</button>
+          <button id="copy-link-btn" class="pill-btn" type="button">Copy link</button>
+        </div>
+
+        <div id="qr-wrap" class="qr-wrap" hidden>
+          <div id="qr-box" class="qr-box" aria-label="QR code to pair"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Connect to another device</h2>
+        </div>
+        <p class="muted-small">Already have a 4&#8209;digit code from your PC or phone? Type it here to connect directly.</p>
+        <form id="join-form" class="join-form">
+          <input
+            id="join-pin"
+            class="text-input pin-input"
+            type="text"
+            inputmode="numeric"
+            maxlength="4"
+            placeholder="e.g. 4829"
+            aria-label="4-digit pairing code"
+            required
+          />
+          <button id="join-btn" class="pill-btn primary" type="submit">Connect</button>
+        </form>
+        <p id="status-text" class="status-text">Waiting for connection&hellip;</p>
+      </div>
+    </section>
+
+    <!-- Connected workspace -->
+    <section id="transfer-panel" class="card" hidden>
+      <div class="card-head">
+        <div>
+          <span class="badge small">Connected peer&#8209;to&#8209;peer</span>
+          <h2 id="connected-title" style="margin-top:8px;">Ready to send files</h2>
+        </div>
+        <button id="disconnect-btn" class="pill-btn ghost" type="button">Disconnect</button>
+      </div>
+
+      <label id="dropzone" class="dropzone" for="file-input">
+        <input id="file-input" type="file" multiple hidden />
+        <strong>Choose files to send</strong>
+        <small>or drag &amp; drop them here &bull; any file type (.zip, .mp4, .png, .jpeg, .pdf&hellip;)</small>
+      </label>
+
+      <!-- Incoming approval box -->
+      <div id="incoming-card" class="incoming-box" hidden>
+        <strong id="incoming-title">Incoming file</strong>
+        <p id="incoming-meta" class="muted-small"></p>
+        <div class="btn-row">
+          <button id="accept-btn" class="pill-btn primary" type="button">Accept &amp; Save</button>
+          <button id="decline-btn" class="pill-btn danger" type="button">Decline</button>
+        </div>
+      </div>
+
+      <!-- Progress list -->
+      <div id="progress-list" class="progress-list"></div>
+    </section>
+
+    <!-- Honest browser note -->
+    <section class="card note-box" style="margin-top: 22px;">
+      <strong>Good to know about browser mode:</strong>
+      <ul>
+        <li><strong>Privacy:</strong> Only the tiny 4&#8209;digit pairing handshake uses a signaling server (PeerJS). <strong>File bytes travel directly device&#8209;to&#8209;device</strong> over encrypted WebRTC.</li>
+        <li><strong>Size limits:</strong> Best for quick shares up to <strong>~1&ndash;2 GB on phones</strong> (iPhone Safari: ~200 MB&ndash;1 GB). Desktop Chrome/Edge can stream larger files directly to disk when supported.</li>
+        <li><strong>Keep this tab open</strong> during the transfer. For <strong>huge files (10 GB&ndash;1 TB), full folders, pause/resume, or offline Wi&#8209;Fi</strong>, <a href="/">download the native LanXfer app</a>.</li>
+      </ul>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>LanXfer Web &bull; Encrypted WebRTC peer&#8209;to&#8209;peer</span>
+      <a href="/#limits">See full size limits</a>
+    </div>
+  </footer>
+</body>
+</html>
