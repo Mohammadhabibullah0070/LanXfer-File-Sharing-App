@@ -686,6 +686,7 @@ fn main() -> Result<()> {
                 ui.set_selected_peer_label(peer.display_name.clone().into());
                 if let Some(addr) = peer.addrs.iter().find(|a| a.is_ipv4()).or_else(|| peer.addrs.first()) {
                     ui.set_target_addr(addr.to_string().into());
+                    ui.set_pair_target_addr(addr.to_string().into());
                 }
             }
         });
@@ -952,7 +953,7 @@ fn main() -> Result<()> {
         });
     }
 
-    // Real QR pairing offer (real LAN IP + scannable QR bitmap + stored active token)
+    // Real QR pairing offer (10-min TTL, simple 4-digit code + compact lanxfer://pair URI bitmap)
     {
         let weak = ui.as_weak();
         let id = identity.clone();
@@ -968,10 +969,10 @@ fn main() -> Result<()> {
             } else {
                 vec![]
             };
-            if let Ok((offer, tok)) = QrPairingOffer::create(&name, &id.fingerprint, addrs, DEFAULT_PAIR_TTL_SECS)
-                && let Ok(payload) = offer.encode_qr_payload()
+            if let Ok((offer, tok, pin)) = QrPairingOffer::create_with_pin(&name, &id.fingerprint, addrs, DEFAULT_PAIR_TTL_SECS)
                 && let Some(ui) = weak.upgrade()
             {
+                let payload = offer.encode_compact_qr(&pin);
                 if let Ok(mut g) = pairing_slot.lock() {
                     *g = Some((tok, offer.expires_at_unix));
                 }
@@ -984,8 +985,9 @@ fn main() -> Result<()> {
                         toast(format!("QR render error: {err}"));
                     }
                 }
+                ui.set_pair_pin_display(pin.clone().into());
                 ui.set_qr_payload(payload.into());
-                toast("Generated scannable 120s QR code".into());
+                toast(format!("Pairing code {pin} ready (valid 10 min)"));
             }
         });
     }
@@ -994,12 +996,22 @@ fn main() -> Result<()> {
         let toast = show_toast.clone();
         ui.on_copy_qr_clicked(move || {
             if let Some(ui) = weak.upgrade() {
-                let text = ui.get_qr_payload().to_string();
-                match arboard::Clipboard::new().and_then(|mut cb| cb.set_text(text)) {
-                    Ok(()) => toast("Invite code copied to clipboard".into()),
+                let pin = ui.get_pair_pin_display().to_string();
+                if pin.trim().is_empty() || pin == "----" {
+                    toast("Tap 'Generate code' first".into());
+                    return;
+                }
+                match arboard::Clipboard::new().and_then(|mut cb| cb.set_text(pin.clone())) {
+                    Ok(()) => toast(format!("Copied code {pin}")),
                     Err(err) => toast(format!("Clipboard error: {err}")),
                 }
             }
+        });
+    }
+    {
+        let toast = show_toast.clone();
+        ui.on_scan_qr_clicked(move || {
+            toast("Use the camera scanner on Android, or enter the 4-digit code below.".into());
         });
     }
     {
@@ -1012,45 +1024,61 @@ fn main() -> Result<()> {
         ui.on_pair_with_code_clicked(move || {
             let Some(ui) = weak.upgrade() else { return };
             let raw = ui.get_pair_invite_input().to_string();
-            let offer = match QrPairingOffer::parse_qr_payload(raw.trim()) {
-                Ok(o) => o,
-                Err(err) => {
-                    toast(format!("Invalid invite code: {err}"));
-                    return;
-                }
-            };
-            if let Err(err) = offer.verify_not_expired() {
-                toast(format!("Invite expired: {err}"));
-                return;
-            }
-            let Ok(fp) = parse_fingerprint_hex(&offer.fingerprint_hex) else {
-                toast("Invalid device fingerprint in invite".into());
-                return;
-            };
-            let Ok(tok) = PairingToken::from_hex(&offer.token_hex) else {
-                toast("Invalid pairing token in invite".into());
-                return;
-            };
-            let Some(addr) = offer
-                .addrs
-                .iter()
-                .find(|a| a.is_ipv4())
-                .or_else(|| offer.addrs.first())
-                .copied()
-            else {
-                toast("No reachable address in invite code".into());
-                return;
-            };
+            let raw_trim = raw.trim();
+            let addr_input = ui.get_pair_target_addr().to_string();
 
-            toast(format!("Pairing with {}…", offer.device_name));
+            let (addr, expected_fp, tok, peer_label): (SocketAddr, Option<[u8; 32]>, PairingToken, String) =
+                if raw_trim.len() == 4 && raw_trim.bytes().all(|b| b.is_ascii_digit()) {
+                    let Ok(parsed_addr) = addr_input.trim().parse::<SocketAddr>() else {
+                        toast("Enter the other device's IP:port".into());
+                        return;
+                    };
+                    let Ok(tok) = PairingToken::from_pin(raw_trim) else {
+                        toast("Code must be exactly 4 digits".into());
+                        return;
+                    };
+                    (parsed_addr, None, tok, parsed_addr.to_string())
+                } else {
+                    let offer = match QrPairingOffer::parse_qr_payload(raw_trim) {
+                        Ok(o) => o,
+                        Err(err) => {
+                            toast(format!("Enter a 4-digit code or scan QR: {err}"));
+                            return;
+                        }
+                    };
+                    if let Err(err) = offer.verify_not_expired() {
+                        toast(format!("Code expired: {err}"));
+                        return;
+                    }
+                    let Ok(fp) = parse_fingerprint_hex(&offer.fingerprint_hex) else {
+                        toast("Invalid device fingerprint in QR".into());
+                        return;
+                    };
+                    let Ok(tok) = PairingToken::from_hex(&offer.token_hex) else {
+                        toast("Invalid pairing token in QR".into());
+                        return;
+                    };
+                    let Some(addr) = offer
+                        .addrs
+                        .iter()
+                        .find(|a| a.is_ipv4())
+                        .or_else(|| offer.addrs.first())
+                        .copied()
+                    else {
+                        toast("No reachable address in QR code".into());
+                        return;
+                    };
+                    (addr, Some(fp), tok, offer.device_name)
+                };
+
+            toast(format!("Pairing with {peer_label}…"));
             let weak_bg = weak.clone();
             let id_bg = id.clone();
             let name_bg = name.clone();
             let st_bg = Arc::clone(&st);
-            let peer_label = offer.device_name.clone();
             rt_pair.spawn(async move {
                 let res: Result<String, String> = async {
-                    let ep = bind_client(Some(fp)).map_err(|e| e.to_string())?;
+                    let ep = bind_client(expected_fp).map_err(|e| e.to_string())?;
                     let conn = ep
                         .connect(addr, "lanxfer")
                         .map_err(|e| e.to_string())?

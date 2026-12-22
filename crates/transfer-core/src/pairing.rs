@@ -9,8 +9,16 @@ use zeroize::Zeroize;
 use crate::identity::{parse_fingerprint_hex, to_hex};
 use crate::{CoreError, Result};
 
-/// Default lifetime of a QR pairing session (120 seconds).
-pub const DEFAULT_PAIR_TTL_SECS: u64 = 120;
+/// Default lifetime of a QR / 4-digit code pairing session (10 minutes = 600 seconds).
+pub const DEFAULT_PAIR_TTL_SECS: u64 = 600;
+
+/// Generate a cryptographically random 4-digit pairing code (e.g. `"4829"`).
+pub fn generate_pin_4() -> Result<String> {
+    let mut raw = [0u8; 4];
+    getrandom::fill(&mut raw).map_err(|e| CoreError::Tls(format!("CSPRNG failed: {e}")))?;
+    let val = u32::from_le_bytes(raw) % 10_000;
+    Ok(format!("{val:04}"))
+}
 
 /// Single-use high-entropy pairing token (128 bits), redacted in logs and zeroized on drop.
 #[derive(Clone, Zeroize)]
@@ -31,6 +39,18 @@ impl PairingToken {
         let mut bytes = [0u8; 16];
         getrandom::fill(&mut bytes)
             .map_err(|e| CoreError::Tls(format!("CSPRNG failed: {e}")))?;
+        Ok(Self { bytes })
+    }
+
+    /// Derive a 128-bit pairing token deterministically from a 4-digit PIN via BLAKE3.
+    pub fn from_pin(pin: &str) -> Result<Self> {
+        let trimmed = pin.trim();
+        if trimmed.len() != 4 || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(CoreError::Protocol("pairing code must be exactly 4 digits".into()));
+        }
+        let derived = blake3::derive_key("lanxfer-pair-pin-v1", trimmed.as_bytes());
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&derived[..16]);
         Ok(Self { bytes })
     }
 
@@ -109,15 +129,104 @@ impl QrPairingOffer {
         Ok((offer, token))
     }
 
+    /// Create a pairing offer backed by a simple 4-digit PIN (default 10-min TTL).
+    pub fn create_with_pin(
+        device_name: &str,
+        fingerprint: &[u8; 32],
+        addrs: Vec<SocketAddr>,
+        ttl_secs: u64,
+    ) -> Result<(Self, PairingToken, String)> {
+        let pin = generate_pin_4()?;
+        let token = PairingToken::from_pin(&pin)?;
+        let offer = Self {
+            version: 1,
+            device_name: device_name.chars().take(64).collect(),
+            os_type: std::env::consts::OS.to_owned(),
+            fingerprint_hex: to_hex(fingerprint),
+            addrs,
+            token_hex: token.to_hex_secret(),
+            expires_at_unix: now_unix().saturating_add(ttl_secs),
+        };
+        Ok((offer, token, pin))
+    }
+
+    /// Encode as a compact `lanxfer://pair?...` URI for fast, low-density QR scanning.
+    pub fn encode_compact_qr(&self, pin: &str) -> String {
+        let addr = self
+            .addrs
+            .iter()
+            .find(|a| a.is_ipv4())
+            .or_else(|| self.addrs.first())
+            .map(|a| a.to_string())
+            .unwrap_or_default();
+        let safe_name: String = self
+            .device_name
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == ' ')
+            .take(32)
+            .collect::<String>()
+            .replace(' ', "_");
+        format!(
+            "lanxfer://pair?c={}&a={}&f={}&e={}&n={}",
+            pin.trim(),
+            addr,
+            self.fingerprint_hex,
+            self.expires_at_unix,
+            safe_name
+        )
+    }
+
     pub fn encode_qr_payload(&self) -> Result<String> {
         Ok(serde_json::to_string(self)?)
     }
 
+    /// Parse either a compact `lanxfer://pair?...` URI or a legacy JSON offer.
     pub fn parse_qr_payload(raw: &str) -> Result<Self> {
-        if raw.len() > 4096 {
+        let trimmed = raw.trim();
+        if trimmed.len() > 4096 {
             return Err(CoreError::LimitExceeded("QR pairing payload too large".into()));
         }
-        let offer: Self = serde_json::from_str(raw)?;
+        if let Some(query) = trimmed.strip_prefix("lanxfer://pair?") {
+            let mut pin = "";
+            let mut addr_str = "";
+            let mut fp_hex = "";
+            let mut exp_str = "";
+            let mut name = "LanXfer Device";
+            for part in query.split('&') {
+                if let Some((k, v)) = part.split_once('=') {
+                    match k {
+                        "c" => pin = v,
+                        "a" => addr_str = v,
+                        "f" => fp_hex = v,
+                        "e" => exp_str = v,
+                        "n" if !v.is_empty() => name = v,
+                        _ => {}
+                    }
+                }
+            }
+            let token = PairingToken::from_pin(pin)?;
+            let _ = parse_fingerprint_hex(fp_hex)?;
+            let expires_at_unix = exp_str
+                .parse::<u64>()
+                .map_err(|_| CoreError::Protocol("invalid expiry in QR code".into()))?;
+            let addrs = if addr_str.is_empty() {
+                Vec::new()
+            } else {
+                vec![addr_str
+                    .parse::<SocketAddr>()
+                    .map_err(|_| CoreError::Protocol("invalid address in QR code".into()))?]
+            };
+            return Ok(Self {
+                version: 1,
+                device_name: name.replace('_', " "),
+                os_type: "lan".to_owned(),
+                fingerprint_hex: fp_hex.to_owned(),
+                addrs,
+                token_hex: token.to_hex_secret(),
+                expires_at_unix,
+            });
+        }
+        let offer: Self = serde_json::from_str(trimmed)?;
         if offer.version != 1 {
             return Err(CoreError::Protocol(format!(
                 "unsupported QR pairing version {}",

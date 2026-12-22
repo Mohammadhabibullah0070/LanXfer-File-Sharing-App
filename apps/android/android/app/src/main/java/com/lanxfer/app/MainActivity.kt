@@ -17,6 +17,9 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import java.io.File
 
 /**
@@ -33,6 +36,7 @@ class MainActivity : NativeActivity() {
 
     private external fun nativeOnPickedPaths(joinedPaths: String)
     private external fun nativeOnDestFolderChanged(displayLabel: String)
+    private external fun nativeOnQrScanned(rawPayload: String)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -223,6 +227,30 @@ class MainActivity : NativeActivity() {
         runOnUiThread {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.setPrimaryClip(ClipData.newPlainText("LanXfer", text))
+        }
+    }
+
+    @Suppress("unused")
+    fun scanQrCode() {
+        runOnUiThread {
+            try {
+                val options = GmsBarcodeScannerOptions.Builder()
+                    .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                    .enableAutoZoom()
+                    .build()
+                val scanner = GmsBarcodeScanning.getClient(this, options)
+                scanner.startScan()
+                    .addOnSuccessListener { barcode ->
+                        val raw = barcode.rawValue?.trim().orEmpty()
+                        if (raw.isNotEmpty()) {
+                            nativeOnQrScanned(raw)
+                        }
+                    }
+                    .addOnFailureListener {
+                        // User cancelled or Play Services scanner unavailable; manual 4-digit entry works.
+                    }
+            } catch (_: Exception) {
+            }
         }
     }
 
