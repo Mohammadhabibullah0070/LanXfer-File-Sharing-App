@@ -9,6 +9,7 @@ apps/android/android/app/src/main/jniLibs/
 *.db
 *.db-wal
 *.db-shm
+.wrangler/
 .DS_Store
 Thumbs.db
 DECISIONS.md

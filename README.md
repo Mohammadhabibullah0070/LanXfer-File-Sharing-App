@@ -95,8 +95,18 @@ The static web app in `website/` (deployed at `/send`) offers the same pairing a
 
 - Pair with the 4-digit code or QR link; both tabs must stay open and both devices need internet access for signaling.
 - Transfers use WebRTC data channels (DTLS-encrypted end to end) with streaming BLAKE3 verification.
-- STUN discovers a direct path on the local network. If a direct connection is blocked (different networks, cellular/CGNAT, guest Wi-Fi, or iOS restrictions), the page automatically falls back to public TURN relays so pairing still completes.
+- STUN discovers a direct path on the local network. If a direct connection is blocked (different networks, cellular/CGNAT, guest Wi-Fi, or iOS restrictions), the page falls back to TURN relays. Relayed connections use short-lived Cloudflare Realtime TURN credentials issued by the Worker in `turn-worker/` (free tier: 1,000 GB/month, then $0.05/GB); the public TURN relays remain as a fallback if the Worker is unreachable. Direct connections never use a relay.
 - **Save location:** Settings → Save folder lets Chromium browsers choose a destination folder (remembered across reloads). Without a custom folder, Chromium asks where to save each file on Accept. Browsers without the File System Access API (iOS Safari, Firefox) save to Downloads and offer a **Save to…** share-sheet button on completed files.
+
+### Cloudflare TURN relay (`turn-worker/`)
+
+The Worker in `turn-worker/` issues short-lived Cloudflare Realtime TURN credentials to the web client without exposing the TURN key to the browser. It is deployed at `https://lanxfer-turn.adobe-webdev2000.workers.dev/turn-credentials` and only allows the production site and localhost origins.
+
+- One-time setup: create a TURN app in **Cloudflare Dashboard → Realtime → TURN Server**, then run from `turn-worker/`:
+  - `npx wrangler deploy`
+  - `npx wrangler secret put TURN_KEY_ID`
+  - `npx wrangler secret put TURN_KEY_API_TOKEN`
+- If you deploy under a different workers.dev subdomain, update `TURN_CREDENTIALS_URL` in `website/send.js`.
 
 ## Known limitations
 

@@ -55,6 +55,43 @@
     },
   ];
 
+  // Short-lived Cloudflare Realtime TURN credentials come from our Worker
+  // (turn-worker/). If it is unreachable the public relays above still work.
+  // Direct connections are preferred by ICE; Cloudflare is only used for relay.
+  const TURN_CREDENTIALS_URL = "https://lanxfer-turn.adobe-webdev2000.workers.dev/turn-credentials";
+  const ICE_CREDENTIALS_TIMEOUT_MS = 4000;
+  const ICE_CREDENTIALS_CACHE_MS = 55 * 60 * 1000;
+  let cloudflareIceCache = null; // { servers, expiresAt }
+  let cloudflareIcePromise = null;
+
+  const loadIceServers = async () => {
+    if (!cloudflareIceCache || cloudflareIceCache.expiresAt <= Date.now()) {
+      if (!cloudflareIcePromise) {
+        cloudflareIcePromise = (async () => {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), ICE_CREDENTIALS_TIMEOUT_MS);
+          try {
+            const res = await fetch(TURN_CREDENTIALS_URL, { signal: ctrl.signal, cache: "no-store" });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            const servers = Array.isArray(data.iceServers) ? data.iceServers : [];
+            if (!servers.length) throw new Error("No ICE servers");
+            cloudflareIceCache = { servers, expiresAt: Date.now() + ICE_CREDENTIALS_CACHE_MS };
+            return servers;
+          } catch (_) {
+            return [];
+          } finally {
+            clearTimeout(timer);
+            cloudflareIcePromise = null;
+          }
+        })();
+      }
+      await cloudflareIcePromise;
+    }
+    const cloudflare = cloudflareIceCache ? cloudflareIceCache.servers : [];
+    return [...cloudflare, ...ICE_SERVERS];
+  };
+
   const STORAGE = {
     theme: "lanxfer-theme",
     scale: "lanxfer-text-scale",
@@ -1222,7 +1259,9 @@
     qrWrap.hidden = false;
   };
 
-  const startHost = () => {
+  let hostRequestSeq = 0;
+
+  const startHost = async () => {
     clearConnectTimer();
     pendingConn = null;
     peerOpen = false;
@@ -1244,9 +1283,13 @@
       return;
     }
 
+    const seq = ++hostRequestSeq;
+    const iceServers = await loadIceServers();
+    if (seq !== hostRequestSeq) return;
+
     const p = new window.Peer(ROOM_PREFIX + hostPin, {
       debug: 0,
-      config: { iceServers: ICE_SERVERS },
+      config: { iceServers },
     });
     peer = p;
 
