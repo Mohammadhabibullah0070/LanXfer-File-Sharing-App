@@ -9,6 +9,8 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230F766E'/%3E%3Cpath d='M16 26h26m-6-6 7 6-7 6M48 38H22m6-6-7 6 7 6' fill='none' stroke='%23fff' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/hash-wasm@4.12.0/dist/blake3.umd.min.js" defer></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
   <script src="send.js" defer></script>
 </head>
 <body>
@@ -80,7 +82,8 @@
           <div class="card-head">
             <h2>Connect to another device</h2>
           </div>
-          <p class="muted-small">Enter the 4&#8209;digit code shown on the other device.</p>
+          <p class="muted-small">Scan the QR code or enter the 4&#8209;digit code shown on the other device.</p>
+          <button id="open-scanner-btn" class="pill-btn primary" type="button" style="width:100%; justify-content:center; margin-bottom:12px;">Scan QR code</button>
           <form id="join-form" class="join-form">
             <input
               id="join-pin"
@@ -233,6 +236,18 @@
       </div>
     </section>
   </main>
+
+  <!-- In-page QR scanner modal -->
+  <div id="qr-scan-modal" class="modal-backdrop" hidden>
+    <div class="card modal-card">
+      <div class="card-head">
+        <h3>Scan QR code</h3>
+        <button id="close-scanner-btn" class="pill-btn ghost compact-btn" type="button">Close</button>
+      </div>
+      <div id="qr-reader" class="qr-reader"></div>
+      <p id="qr-scan-status" class="muted-small" style="margin:10px 0 0; text-align:center;">Point your camera at the QR code on the other device.</p>
+    </div>
+  </div>
 
   <!-- Cancel confirmation modal -->
   <div id="confirm-modal" class="modal-backdrop" hidden>

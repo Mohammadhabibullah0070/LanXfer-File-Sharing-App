@@ -67,7 +67,13 @@
   const confirmBody = document.getElementById("confirm-body");
   const confirmKeep = document.getElementById("confirm-keep");
   const confirmCancel = document.getElementById("confirm-cancel");
+  const openScannerBtn = document.getElementById("open-scanner-btn");
+  const closeScannerBtn = document.getElementById("close-scanner-btn");
+  const qrScanModal = document.getElementById("qr-scan-modal");
+  const qrScanStatus = document.getElementById("qr-scan-status");
   const toastEl = document.getElementById("toast");
+
+  let html5Scanner = null;
 
   // State
   let peer = null;
@@ -297,7 +303,31 @@
     showToast(`Added ${arr.length} item(s)`);
   };
 
-  // Duplicate conflict resolver
+  // Duplicate conflict resolver & safe nested folder helper
+  const sanitizeRelSegments = (rawRel) =>
+    String(rawRel || "")
+      .replace(/\\/g, "/")
+      .split("/")
+      .map((s) => s.replace(/[<>:"|?*\x00-\x1f]/g, "_").trim())
+      .filter((s) => s && s !== "." && s !== "..");
+
+  const ensureSubdirHandle = async (rootDir, dirSegments) => {
+    let cur = rootDir;
+    for (const seg of dirSegments) {
+      cur = await cur.getDirectoryHandle(seg, { create: true });
+    }
+    return cur;
+  };
+
+  const createBlake3Hasher = async () => {
+    if (window.hashwasm && typeof window.hashwasm.createBLAKE3 === "function") {
+      try {
+        return await window.hashwasm.createBLAKE3();
+      } catch (_) {}
+    }
+    return null;
+  };
+
   const keepBothName = (name, existsFn) => {
     const dot = name.lastIndexOf(".");
     const base = dot > 0 ? name.slice(0, dot) : name;
@@ -320,33 +350,38 @@
     }
   };
 
-  const resolveDestName = async (rawName) => {
-    const safeName = rawName.split(/[\\/]/).pop() || "file";
-    let exists = seenNames.has(safeName);
-    if (!exists && destDirHandle) {
-      exists = await dirFileExists(destDirHandle, safeName);
+  const resolveDestName = async (rawRelPath, targetDirHandle) => {
+    const segs = sanitizeRelSegments(rawRelPath);
+    const safeName = segs.pop() || "file";
+    const key = segs.length ? `${segs.join("/")}/${safeName}` : safeName;
+    let exists = seenNames.has(key);
+    if (!exists && targetDirHandle) {
+      exists = await dirFileExists(targetDirHandle, safeName);
     }
-    if (!exists) return { action: "save", name: safeName };
+    if (!exists) return { action: "save", name: safeName, key };
 
-    if (conflictPolicy === "replace") return { action: "save", name: safeName };
-    if (conflictPolicy === "skip") return { action: "skip", name: safeName };
+    if (conflictPolicy === "replace") return { action: "save", name: safeName, key };
+    if (conflictPolicy === "skip") return { action: "skip", name: safeName, key };
     if (conflictPolicy === "ask") {
-      const ok = window.confirm(`"${safeName}" already exists. Click OK to replace it, or Cancel to keep both.`);
-      if (ok) return { action: "save", name: safeName };
+      const ok = window.confirm(`"${key}" already exists. Click OK to replace it, or Cancel to keep both.`);
+      if (ok) return { action: "save", name: safeName, key };
     }
     // Keep Both
-    let candidate = keepBothName(safeName, (n) => seenNames.has(n));
-    if (destDirHandle) {
+    let candidate = keepBothName(safeName, (n) => seenNames.has(segs.length ? `${segs.join("/")}/${n}` : n));
+    if (targetDirHandle) {
       let i = 1;
       const dot = safeName.lastIndexOf(".");
       const base = dot > 0 ? safeName.slice(0, dot) : safeName;
       const ext = dot > 0 ? safeName.slice(dot) : "";
-      while (seenNames.has(candidate) || (await dirFileExists(destDirHandle, candidate))) {
+      while (
+        seenNames.has(segs.length ? `${segs.join("/")}/${candidate}` : candidate) ||
+        (await dirFileExists(targetDirHandle, candidate))
+      ) {
         i += 1;
         candidate = `${base} (${i})${ext}`;
       }
     }
-    return { action: "save", name: candidate };
+    return { action: "save", name: candidate, key: segs.length ? `${segs.join("/")}/${candidate}` : candidate };
   };
 
   // Transfer card UI with Pause / Resume / Cancel
@@ -500,6 +535,7 @@
           ? new Uint8Array(raw)
           : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
 
+        if (activeRecv.hasher) activeRecv.hasher.update(u8);
         if (activeRecv.writable) {
           activeRecv.writeQueue.push(u8);
           activeRecv.writeQueueBytes += u8.byteLength;
@@ -586,10 +622,16 @@
       } else if (data.type === "done" && activeRecv && data.id === activeRecv.id) {
         const recv = activeRecv;
         activeRecv = null;
+        const actualHash = recv.hasher ? recv.hasher.digest("hex") : null;
+        const hashOk = !data.blake3 || !actualHash || data.blake3 === actualHash;
         if (recv.writable) {
           await flushRecvBatch(recv);
-          await recv.writable.close();
-        } else {
+          if (hashOk) {
+            await recv.writable.close();
+          } else {
+            try { await recv.writable.abort(); } catch (_) {}
+          }
+        } else if (hashOk) {
           const blob = new Blob(recv.chunks, { type: recv.mime || "application/octet-stream" });
           const a = document.createElement("a");
           a.href = URL.createObjectURL(blob);
@@ -601,11 +643,18 @@
             a.remove();
           }, 1000);
         }
-        seenNames.add(recv.name);
-        updateRow(recv.row, recv.size, recv.size, "Saved", "Completed", true);
-        addHistory({ name: recv.name, size: recv.size, direction: "Received", peer: peerName, state: "Completed" });
-        maybeNotify("File received", recv.name);
-        showToast(`Saved ${recv.name}`);
+        if (hashOk) {
+          seenNames.add(recv.key || recv.name);
+          const verifiedLabel = actualHash && data.blake3 ? "Verified (BLAKE3)" : "Saved";
+          updateRow(recv.row, recv.size, recv.size, verifiedLabel, "Completed", true);
+          addHistory({ name: recv.key || recv.name, size: recv.size, direction: "Received", peer: peerName, state: "Completed" });
+          maybeNotify("File received", recv.name);
+          showToast(actualHash && data.blake3 ? `Verified & saved ${recv.name}` : `Saved ${recv.name}`);
+        } else {
+          updateRow(recv.row, recv.received, recv.size, "Checksum mismatch!", "Error", true);
+          addHistory({ name: recv.key || recv.name, size: recv.size, direction: "Received", peer: peerName, state: "Failed" });
+          showToast(`Checksum mismatch on ${recv.name} — file discarded`);
+        }
       }
     });
 
@@ -682,6 +731,7 @@
 
       updateRow(row, 0, file.size, "Sending…", "Transferring");
       const dc = activeConn.dataChannel;
+      const hasher = await createBlake3Hasher();
       const startedAt = performance.now();
       let offset = 0;
       let lastUi = 0;
@@ -698,6 +748,7 @@
           continue;
         }
         const slice = await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer();
+        if (hasher) hasher.update(new Uint8Array(slice));
         if (dc && dc.readyState === "open") {
           dc.send(slice);
         } else if (activeConn && activeConn.open) {
@@ -717,8 +768,9 @@
       }
 
       if (activeSend && !activeSend.cancelled && activeConn && activeConn.open) {
-        sendCtrl(activeConn, { type: "done", id });
-        updateRow(row, file.size, file.size, "Sent", "Completed", true);
+        const blake3 = hasher ? hasher.digest("hex") : null;
+        sendCtrl(activeConn, { type: "done", id, blake3 });
+        updateRow(row, file.size, file.size, blake3 ? "Sent (BLAKE3)" : "Sent", "Completed", true);
         addHistory({ name: displayName, size: file.size, direction: "Sent", peer: peerName, state: "Completed" });
         maybeNotify("File sent", displayName);
         showToast(`Sent ${displayName}`);
@@ -734,18 +786,30 @@
     pendingOffer = null;
     incomingCard.hidden = true;
 
-    const decision = await resolveDestName(offer.name);
+    const relPath = offer.relPath || offer.name;
+    const segs = sanitizeRelSegments(relPath);
+    segs.pop(); // keep directory segments only
+    let targetDir = destDirHandle;
+    if (destDirHandle && segs.length > 0) {
+      try {
+        targetDir = await ensureSubdirHandle(destDirHandle, segs);
+      } catch (_) {
+        targetDir = destDirHandle;
+      }
+    }
+
+    const decision = await resolveDestName(relPath, targetDir);
     if (decision.action === "skip") {
       sendCtrl(activeConn, { type: "decline", id: offer.id, reason: "Skipped (duplicate)" });
-      addHistory({ name: offer.name, size: offer.size, direction: "Received", peer: peerName, state: "Skipped" });
-      showToast(`Skipped duplicate: ${offer.name}`);
+      addHistory({ name: decision.key, size: offer.size, direction: "Received", peer: peerName, state: "Skipped" });
+      showToast(`Skipped duplicate: ${decision.name}`);
       return;
     }
 
     let writable = null;
-    if (destDirHandle) {
+    if (targetDir) {
       try {
-        const fh = await destDirHandle.getFileHandle(decision.name, { create: true });
+        const fh = await targetDir.getFileHandle(decision.name, { create: true });
         writable = await fh.createWritable();
       } catch (_) {
         writable = null;
@@ -759,12 +823,15 @@
       }
     }
 
-    const row = createRow(offer.id, decision.name, offer.size, "recv", "Receiving");
+    const hasher = await createBlake3Hasher();
+    const row = createRow(offer.id, decision.key, offer.size, "recv", "Receiving");
     activeRecv = {
       id: offer.id,
       name: decision.name,
+      key: decision.key,
       size: offer.size,
       mime: offer.mime,
+      hasher,
       writable,
       writeQueue: [],
       writeQueueBytes: 0,
@@ -977,6 +1044,53 @@
     renderHistory();
     showToast("Cleared history");
   });
+
+  // In-page QR scanner (Html5Qrcode)
+  const stopScanner = async () => {
+    qrScanModal.hidden = true;
+    if (html5Scanner) {
+      try {
+        await html5Scanner.stop();
+        html5Scanner.clear();
+      } catch (_) {}
+      html5Scanner = null;
+    }
+  };
+
+  openScannerBtn.addEventListener("click", async () => {
+    if (typeof window.Html5Qrcode !== "function") {
+      showToast("QR scanner unavailable — enter the 4-digit code below.");
+      return;
+    }
+    qrScanStatus.textContent = "Point your camera at the QR code on the other device.";
+    qrScanModal.hidden = false;
+    try {
+      html5Scanner = new window.Html5Qrcode("qr-reader");
+      await html5Scanner.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 220, height: 220 } },
+        async (decodedText) => {
+          let code = "";
+          const match = decodedText.match(/[?&]code=(\d{4})/);
+          if (match) {
+            code = match[1];
+          } else if (/^\d{4}$/.test(decodedText.trim())) {
+            code = decodedText.trim();
+          }
+          if (code) {
+            await stopScanner();
+            joinPinInput.value = code;
+            connectToPin(code);
+          }
+        },
+        () => {}
+      );
+    } catch (err) {
+      qrScanStatus.textContent = "Camera access denied or unavailable. Enter the 4-digit code manually.";
+    }
+  });
+
+  closeScannerBtn.addEventListener("click", stopScanner);
 
   window.addEventListener("load", startHost);
 })();
