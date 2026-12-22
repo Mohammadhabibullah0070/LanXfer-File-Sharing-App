@@ -537,51 +537,67 @@ export component MainWindow inherits Window {
                                     StatusBadge { icon: "shield"; label: "10 min"; tone: "accent"; }
                                 }
                                 Text {
-                                    text: "Scan the QR code with your phone camera, or share the 4-digit code. Valid for 10 minutes.";
+                                    text: "Share this 4-digit code or scan the QR below. Valid for 10 minutes.";
                                     color: Tokens.text-secondary; font-size: Tokens.font-small; wrap: word-wrap;
+                                }
+                                Rectangle {
+                                    border-radius: Tokens.r-card;
+                                    background: Tokens.accent-soft;
+                                    border-width: 1.5px;
+                                    border-color: Tokens.accent;
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.copy-qr-clicked(); }
+                                    }
+                                    VerticalLayout {
+                                        padding-top: 14px;
+                                        padding-bottom: 14px;
+                                        padding-left: 16px;
+                                        padding-right: 16px;
+                                        spacing: 4px;
+                                        alignment: center;
+                                        Text {
+                                            text: root.pair-pin-display == "----" ? "TAP GENERATE BELOW" : "4-DIGIT CODE • TAP TO COPY";
+                                            color: Tokens.text-secondary;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                        }
+                                        Text {
+                                            text: root.pair-pin-display;
+                                            color: Tokens.accent;
+                                            font-size: root.is-compact ? 34px : 38px;
+                                            font-weight: 800;
+                                            letter-spacing: 10px;
+                                            horizontal-alignment: center;
+                                        }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: root.is-compact ? stretch : start;
+                                    PillButton { horizontal-stretch: root.is-compact ? 1 : 0; variant: "primary"; icon: "qr"; label: "Generate"; clicked => { root.generate-qr-clicked(); } }
+                                    PillButton { horizontal-stretch: root.is-compact ? 1 : 0; icon: "file"; label: "Copy code"; clicked => { root.copy-qr-clicked(); } }
                                 }
                                 if root.has-qr-image: HorizontalLayout {
                                     alignment: center;
+                                    padding-top: 4px;
                                     Rectangle {
-                                        width: 248px;
-                                        height: 248px;
+                                        width: 224px;
+                                        height: 224px;
                                         border-radius: 16px;
                                         background: #ffffff;
                                         border-width: 1px;
                                         border-color: Tokens.border;
                                         Image {
                                             source: root.qr-image;
-                                            width: 220px;
-                                            height: 220px;
+                                            width: 198px;
+                                            height: 198px;
                                             image-rendering: pixelated;
                                             x: (parent.width - self.width) / 2;
                                             y: (parent.height - self.height) / 2;
                                         }
                                     }
-                                }
-                                Rectangle {
-                                    border-radius: Tokens.r-inner; background: Tokens.surface-soft;
-                                    border-width: 1px; border-color: Tokens.border;
-                                    TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.copy-qr-clicked(); }
-                                    }
-                                    VerticalLayout {
-                                        padding: 14px; spacing: 4px; alignment: center;
-                                        Text { text: "4-DIGIT PAIRING CODE • TAP TO COPY"; color: Tokens.text-muted; font-size: 10px; font-weight: 700; horizontal-alignment: center; }
-                                        Text { text: root.pair-pin-display; color: Tokens.accent; font-size: 32px; font-weight: 800; letter-spacing: 8px; horizontal-alignment: center; }
-                                    }
-                                }
-                                if !root.is-compact: HorizontalLayout {
-                                    alignment: start;
-                                    spacing: 10px;
-                                    PillButton { variant: "primary"; icon: "qr"; label: "Generate code"; clicked => { root.generate-qr-clicked(); } }
-                                    PillButton { icon: "file"; label: "Copy 4-digit code"; clicked => { root.copy-qr-clicked(); } }
-                                }
-                                if root.is-compact: VerticalLayout {
-                                    spacing: 10px;
-                                    PillButton { variant: "primary"; icon: "qr"; label: "Generate code"; clicked => { root.generate-qr-clicked(); } }
-                                    PillButton { icon: "file"; label: "Copy 4-digit code"; clicked => { root.copy-qr-clicked(); } }
                                 }
                             }
                         }
