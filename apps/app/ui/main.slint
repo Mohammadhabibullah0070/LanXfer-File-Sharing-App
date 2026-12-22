@@ -807,7 +807,6 @@ export component MainWindow inherits Window {
                                     spacing: 8px; alignment: start;
                                     PillButton { compact: true; variant: !Tokens.dark ? "primary" : "secondary"; label: "Light"; clicked => { Tokens.dark = false; } }
                                     PillButton { compact: true; variant: Tokens.dark ? "primary" : "secondary"; label: "Dark"; clicked => { Tokens.dark = true; } }
-                                    PillButton { compact: true; variant: Tokens.reduced-motion ? "primary" : "secondary"; label: root.is-compact ? (Tokens.reduced-motion ? "Motion: Off" : "Motion: On") : (Tokens.reduced-motion ? "Reduced motion: On" : "Reduced motion: Off"); clicked => { Tokens.reduced-motion = !Tokens.reduced-motion; } }
                                 }
                                 HorizontalLayout {
                                     spacing: 8px; alignment: start;

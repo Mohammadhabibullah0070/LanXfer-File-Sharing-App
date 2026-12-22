@@ -5,7 +5,6 @@
 export global Tokens {
     // ─── Theme & Accessibility Switches ───────────────────────────────────
     in-out property <bool> dark: true;
-    in-out property <bool> reduced-motion: false;
     in-out property <float> text-scale: 1.0;
 
     // ─── Color Tokens (Light: Warm Off-White / Dark: Warm Charcoal) ──────
@@ -58,7 +57,7 @@ export global Tokens {
     // ─── Touch Target Minimums (48 dp Android / 44 pt iOS) ───────────────
     out property <length> target-min: 48px;
 
-    // ─── Motion Tokens (Disabled When Reduced Motion Is Enabled) ─────────
-    out property <duration> anim-fast:   reduced-motion ? 0ms : 160ms;
-    out property <duration> anim-normal: reduced-motion ? 0ms : 220ms;
+    // ─── Motion Tokens ────────────────────────────────────────────────────
+    out property <duration> anim-fast:   160ms;
+    out property <duration> anim-normal: 220ms;
 }
