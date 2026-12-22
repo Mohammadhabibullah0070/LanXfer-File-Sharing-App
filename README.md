@@ -96,6 +96,7 @@ The static web app in `website/` (deployed at `/send`) offers the same pairing a
 - Pair with the 4-digit code or QR link; both tabs must stay open and both devices need internet access for signaling.
 - Transfers use WebRTC data channels (DTLS-encrypted end to end) with streaming BLAKE3 verification.
 - STUN discovers a direct path on the local network. If a direct connection is blocked (different networks, cellular/CGNAT, guest Wi-Fi, or iOS restrictions), the page automatically falls back to public TURN relays so pairing still completes.
+- **Save location:** Settings → Save folder lets Chromium browsers choose a destination folder (remembered across reloads). Without a custom folder, Chromium asks where to save each file on Accept. Browsers without the File System Access API (iOS Safari, Firefox) save to Downloads and offer a **Save to…** share-sheet button on completed files.
 
 ## Known limitations
 

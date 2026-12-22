@@ -11,7 +11,7 @@
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/hash-wasm@4.12.0/dist/blake3.umd.min.js" defer></script>
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
-  <script src="send.js?v=5" defer></script>
+  <script src="send.js?v=6" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -190,7 +190,10 @@
               <strong>Save folder</strong>
               <div id="save-dir-label" class="muted-small" style="margin:2px 0 0;">Browser Downloads (default)</div>
             </div>
-            <button id="pick-dest-btn" class="pill-btn" type="button">Change</button>
+            <div class="btn-row">
+              <button id="reset-dest-btn" class="pill-btn ghost" type="button" hidden>Default</button>
+              <button id="pick-dest-btn" class="pill-btn" type="button">Change</button>
+            </div>
           </div>
         </div>
 

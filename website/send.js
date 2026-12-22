@@ -107,6 +107,7 @@
   const deviceNameInput = document.getElementById("device-name-input");
   const conflictSelect = document.getElementById("conflict-select");
   const pickDestBtn = document.getElementById("pick-dest-btn");
+  const resetDestBtn = document.getElementById("reset-dest-btn");
   const saveDirLabel = document.getElementById("save-dir-label");
   const setLightBtn = document.getElementById("set-light-btn");
   const setDarkBtn = document.getElementById("set-dark-btn");
@@ -197,6 +198,128 @@
     notifyBtn.classList.toggle("primary", notificationsEnabled && Notification.permission === "granted");
   };
   syncNotifyBtn();
+
+  // Save-location handling. The File System Access API lets Chromium-based
+  // browsers pick a folder (or a file per transfer). Chosen folder handles are
+  // stored in IndexedDB so the selection survives reloads; permission is
+  // re-checked/requested when needed. Browsers without the API can still use
+  // the system share sheet ("Save to…") on completed files.
+  const DEST_DB = "lanxfer-web";
+  const DEST_STORE = "handles";
+  const DEST_KEY = "destDir";
+
+  const idbOpen = () =>
+    new Promise((resolve, reject) => {
+      if (!("indexedDB" in window)) {
+        reject(new Error("IndexedDB unavailable"));
+        return;
+      }
+      const req = indexedDB.open(DEST_DB, 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains(DEST_STORE)) {
+          req.result.createObjectStore(DEST_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+
+  const idbGet = async (key) => {
+    const db = await idbOpen();
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(DEST_STORE, "readonly");
+        const req = tx.objectStore(DEST_STORE).get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    } finally {
+      db.close();
+    }
+  };
+
+  const idbSet = async (key, value) => {
+    const db = await idbOpen();
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(DEST_STORE, "readwrite");
+        tx.objectStore(DEST_STORE).put(value, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
+  };
+
+  const idbDelete = async (key) => {
+    const db = await idbOpen();
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(DEST_STORE, "readwrite");
+        tx.objectStore(DEST_STORE).delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
+  };
+
+  const canPickFolder = () => typeof window.showDirectoryPicker === "function";
+  const canPickFile = () => typeof window.showSaveFilePicker === "function";
+
+  const handlePermission = async (handle, request = false) => {
+    try {
+      if (!handle || typeof handle.queryPermission !== "function") return "granted";
+      let state = await handle.queryPermission({ mode: "readwrite" });
+      if (state !== "granted" && request && typeof handle.requestPermission === "function") {
+        state = await handle.requestPermission({ mode: "readwrite" });
+      }
+      return state;
+    } catch (_) {
+      return "prompt";
+    }
+  };
+
+  const updateSaveDirUI = (needsPermission = false) => {
+    if (destDirHandle) {
+      saveDirLabel.textContent = needsPermission
+        ? `${destDirHandle.name} (tap Change to re-allow access)`
+        : destDirHandle.name;
+      resetDestBtn.hidden = false;
+      pickDestBtn.hidden = false;
+      return;
+    }
+    resetDestBtn.hidden = true;
+    pickDestBtn.hidden = false;
+    if (canPickFile()) {
+      saveDirLabel.textContent = "Ask where to save each file";
+    } else if (canPickFolder()) {
+      saveDirLabel.textContent = "Browser Downloads (tap Change to choose a folder)";
+    } else {
+      saveDirLabel.textContent = "Browser Downloads (browser cannot choose a folder)";
+    }
+  };
+  updateSaveDirUI();
+
+  const restoreDestDir = async () => {
+    if (!canPickFolder()) return;
+    try {
+      const stored = await idbGet(DEST_KEY);
+      if (!stored || typeof stored.queryPermission !== "function") return;
+      const state = await handlePermission(stored, false);
+      if (state === "denied") {
+        try { await idbDelete(DEST_KEY); } catch (_) {}
+        return;
+      }
+      destDirHandle = stored;
+      updateSaveDirUI(state !== "granted");
+    } catch (_) {}
+  };
+  restoreDestDir();
 
   // Helpers
   const fmtBytes = (b) => {
@@ -512,6 +635,43 @@
     }
   };
 
+  // For browsers that cannot pick a save folder/file (iOS Safari, Firefox, older
+  // Android browsers), let the receiver open the system share sheet on a
+  // completed file and pick "Save to Files" / another app or folder.
+  const addShareSaveButton = (row, blob, name, mime) => {
+    if (!row || typeof navigator.share !== "function" || typeof File !== "function") return;
+    let file;
+    try {
+      file = new File([blob], name, { type: mime || blob.type || "application/octet-stream" });
+    } catch (_) {
+      return;
+    }
+    let shareable = false;
+    try {
+      shareable = typeof navigator.canShare === "function" ? navigator.canShare({ files: [file] }) : true;
+    } catch (_) {
+      shareable = false;
+    }
+    if (!shareable) return;
+    const wrap = document.createElement("div");
+    wrap.className = "btn-row";
+    wrap.style.cssText = "margin-top:10px; justify-content:flex-end;";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "pill-btn compact-btn";
+    btn.textContent = "Save to…";
+    btn.title = "Open the system share sheet to choose a folder or app";
+    btn.addEventListener("click", async () => {
+      try {
+        await navigator.share({ files: [file], title: name });
+      } catch (err) {
+        if (!err || err.name !== "AbortError") showToast("Could not open the share sheet");
+      }
+    });
+    wrap.appendChild(btn);
+    row.appendChild(wrap);
+  };
+
   const togglePause = (id, side) => {
     if (side === "send" && activeSend && activeSend.id === id) {
       activeSend.paused = !activeSend.paused;
@@ -745,6 +905,7 @@
             URL.revokeObjectURL(a.href);
             a.remove();
           }, 1000);
+          addShareSaveButton(recv.row, blob, recv.name, recv.mime);
         }
         if (hashOk) {
           seenNames.add(recv.key || recv.name);
@@ -948,12 +1109,23 @@
     const relPath = offer.relPath || offer.name;
     const segs = sanitizeRelSegments(relPath);
     segs.pop(); // keep directory segments only
-    let targetDir = destDirHandle;
-    if (destDirHandle && segs.length > 0) {
-      try {
-        targetDir = await ensureSubdirHandle(destDirHandle, segs);
-      } catch (_) {
+    let targetDir = null;
+    if (destDirHandle) {
+      let state = await handlePermission(destDirHandle, true);
+      if (state === "granted") {
         targetDir = destDirHandle;
+        if (segs.length > 0) {
+          try {
+            targetDir = await ensureSubdirHandle(destDirHandle, segs);
+          } catch (_) {
+            targetDir = destDirHandle;
+          }
+        }
+      } else {
+        showToast("Save folder access was not granted — pick a new location");
+        destDirHandle = null;
+        try { await idbDelete(DEST_KEY); } catch (_) {}
+        updateSaveDirUI();
       }
     }
 
@@ -966,20 +1138,37 @@
     }
 
     let writable = null;
+    let userCancelledSave = false;
     if (targetDir) {
       try {
         const fh = await targetDir.getFileHandle(decision.name, { create: true });
         writable = await fh.createWritable();
       } catch (_) {
         writable = null;
+        const folderName = destDirHandle ? destDirHandle.name : "selected folder";
+        showToast(`Could not write to "${folderName}" — choose another location`);
+        destDirHandle = null;
+        try { await idbDelete(DEST_KEY); } catch (_) {}
+        updateSaveDirUI();
       }
-    } else if (typeof window.showSaveFilePicker === "function") {
+    }
+    if (!writable && typeof window.showSaveFilePicker === "function") {
       try {
         const handle = await window.showSaveFilePicker({ suggestedName: decision.name });
         writable = await handle.createWritable();
-      } catch (_) {
-        writable = null;
+      } catch (err) {
+        if (err && err.name === "AbortError") {
+          userCancelledSave = true;
+        } else {
+          writable = null;
+        }
       }
+    }
+    if (userCancelledSave) {
+      sendCtrl(activeConn, { type: "decline", id: offer.id, reason: "Declined" });
+      addHistory({ name: decision.key, size: offer.size, direction: "Received", peer: peerName, state: "Cancelled" });
+      showToast("Save cancelled — transfer declined");
+      return;
     }
 
     const hasher = await createBlake3Hasher();
@@ -1204,14 +1393,34 @@
 
   pickDestBtn.addEventListener("click", async () => {
     if (typeof window.showDirectoryPicker !== "function") {
-      showToast("Folder picker works in desktop Chrome/Edge — mobile saves to Downloads.");
+      if (typeof window.showSaveFilePicker === "function") {
+        showToast("Your browser asks where to save each file when you tap Accept & Save.");
+      } else {
+        showToast("This browser can't choose a folder — use “Save to…” on a received file to pick a location.");
+      }
       return;
     }
     try {
-      destDirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
-      saveDirLabel.textContent = destDirHandle.name;
-      showToast(`Save folder set to "${destDirHandle.name}"`);
+      const handle = await window.showDirectoryPicker({ mode: "readwrite" });
+      destDirHandle = handle;
+      try {
+        await idbSet(DEST_KEY, handle);
+      } catch (_) {}
+      updateSaveDirUI();
+      showToast(`Save folder set to "${handle.name}"`);
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      showToast(`Could not open folder picker: ${(err && err.message) || err}`);
+    }
+  });
+
+  resetDestBtn.addEventListener("click", async () => {
+    destDirHandle = null;
+    try {
+      await idbDelete(DEST_KEY);
     } catch (_) {}
+    updateSaveDirUI();
+    showToast(canPickFile() ? "Save location reset — you will be asked for each file" : "Save location reset to browser Downloads");
   });
 
   notifyBtn.addEventListener("click", async () => {
