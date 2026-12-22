@@ -89,6 +89,18 @@
   let activeRecv = null; // { id, name, size, mime, writable, writeQueue, writeQueueBytes, chunks, received, paused, cancelled, startedAt, lastUi, row }
   let resolveAccept = null;
   let pendingCancelTarget = null; // { id, side }
+  let pendingConn = null;
+  let connectTimer = null;
+  let peerOpen = false;
+  let hostPin = "";
+  const CONNECT_TIMEOUT_MS = 20000;
+
+  const clearConnectTimer = () => {
+    if (connectTimer) {
+      clearTimeout(connectTimer);
+      connectTimer = null;
+    }
+  };
 
   // Settings init
   const defaultDeviceName = () => {
@@ -515,6 +527,8 @@
   const bindConnection = (conn, fallbackLabel) => {
     activeConn = conn;
     conn.on("open", () => {
+      if (pendingConn === conn) pendingConn = null;
+      clearConnectTimer();
       if (conn.dataChannel) {
         conn.dataChannel.binaryType = "arraybuffer";
         conn.dataChannel.bufferedAmountLowThreshold = BUFFER_LOW;
@@ -524,6 +538,7 @@
       transferPanel.hidden = false;
       connBadge.textContent = "Connected directly";
       connectedTitle.textContent = fallbackLabel || "Connected";
+      setStatus("Connected — ready to share files.");
       showToast("Devices connected!");
     });
 
@@ -659,7 +674,9 @@
     });
 
     conn.on("close", () => {
-      activeConn = null;
+      if (pendingConn === conn) pendingConn = null;
+      clearConnectTimer();
+      if (activeConn === conn) activeConn = null;
       if (activeSend) {
         activeSend.cancelled = true;
         if (activeSend.wakePause) activeSend.wakePause();
@@ -669,13 +686,18 @@
       incomingCard.hidden = true;
       transferPanel.hidden = true;
       connectGrid.hidden = false;
-      connBadge.textContent = "Disconnected";
+      connBadge.textContent = peerOpen ? "Ready to pair" : "Disconnected";
       setStatus("Connection closed. Ready to pair again.");
       showToast("Disconnected");
     });
 
     conn.on("error", (err) => {
-      setStatus(`Connection error: ${err.message || err}`);
+      if (pendingConn === conn) {
+        pendingConn = null;
+        clearConnectTimer();
+        connBadge.textContent = peerOpen ? "Ready to pair" : "Connection error";
+        setStatus(`Connection failed: ${err.message || err}. Check the code and try again.`);
+      }
       showToast("Connection error");
     });
   };
@@ -875,28 +897,41 @@
   };
 
   const startHost = () => {
+    clearConnectTimer();
+    pendingConn = null;
+    peerOpen = false;
+    myPin = "";
+    myPinEl.textContent = "----";
+    qrWrap.hidden = true;
+    connBadge.textContent = "Starting session…";
+    setStatus("Registering your 4-digit code…");
     if (peer) {
       try {
         peer.destroy();
       } catch (_) {}
     }
-    myPin = generatePin();
-    myPinEl.textContent = myPin;
-    connBadge.textContent = "Ready to pair";
-    setStatus("Waiting for the other device…");
+    hostPin = generatePin();
 
     if (typeof window.Peer !== "function") {
+      connBadge.textContent = "Offline";
       setStatus("Could not load WebRTC library. Check your internet connection and refresh.");
       return;
     }
 
-    peer = new window.Peer(ROOM_PREFIX + myPin, {
+    const p = new window.Peer(ROOM_PREFIX + hostPin, {
       debug: 0,
       config: { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] },
     });
+    peer = p;
 
-    peer.on("open", () => {
-      renderQr(myPin);
+    p.on("open", () => {
+      if (peer !== p) return;
+      peerOpen = true;
+      myPin = hostPin;
+      myPinEl.textContent = hostPin;
+      connBadge.textContent = "Ready to pair";
+      setStatus("Waiting for the other device…");
+      renderQr(hostPin);
       const urlCode = new URLSearchParams(location.search).get("code");
       if (urlCode && /^\d{4}$/.test(urlCode)) {
         joinPinInput.value = urlCode;
@@ -904,18 +939,44 @@
       }
     });
 
-    peer.on("connection", (conn) => {
+    p.on("connection", (conn) => {
+      if (peer !== p) return;
       bindConnection(conn, "Connected — ready to share");
     });
 
-    peer.on("error", (err) => {
+    p.on("disconnected", () => {
+      if (peer !== p) return;
+      peerOpen = false;
+      connBadge.textContent = "Reconnecting…";
+      setStatus("Pairing service connection lost — reconnecting…");
+      setTimeout(() => {
+        if (peer === p && !p.destroyed && p.disconnected) {
+          try {
+            p.reconnect();
+          } catch (_) {}
+        }
+      }, 1500);
+    });
+
+    p.on("error", (err) => {
+      if (peer !== p) return;
       if (err.type === "unavailable-id") {
         startHost();
         return;
       }
       if (err.type === "peer-unavailable") {
-        setStatus("No device found with that 4-digit code.");
+        if (pendingConn) {
+          pendingConn = null;
+          clearConnectTimer();
+        }
+        connBadge.textContent = peerOpen ? "Ready to pair" : "Code not found";
+        setStatus("No device found with that 4-digit code. Check the code on the other device and try again.");
         showToast("Code not found");
+        return;
+      }
+      if (err.type === "network" || err.type === "server-error" || err.type === "socket-error" || err.type === "socket-closed") {
+        connBadge.textContent = "Pairing service unreachable";
+        setStatus("Could not reach the pairing service. Check your internet connection and refresh.");
         return;
       }
       setStatus(`Signaling error: ${err.type || err.message}`);
@@ -923,13 +984,66 @@
   };
 
   const connectToPin = (pin) => {
-    if (!peer || !/^\d{4}$/.test(pin)) {
+    if (!/^\d{4}$/.test(pin)) {
       showToast("Enter a 4-digit code");
       return;
     }
+    if (!peer || peer.destroyed) {
+      startHost();
+      setStatus("Pairing service not ready yet — tap Connect again in a second.");
+      return;
+    }
+    if (!peer.open) {
+      setStatus(`Preparing connection to ${pin}…`);
+      let waited = 0;
+      const waitTimer = setInterval(() => {
+        waited += 200;
+        if (!peer || peer.destroyed) {
+          clearInterval(waitTimer);
+          return;
+        }
+        if (peer.open) {
+          clearInterval(waitTimer);
+          connectToPin(pin);
+        } else if (peer.disconnected) {
+          clearInterval(waitTimer);
+          try {
+            peer.reconnect();
+          } catch (_) {}
+          setStatus("Reconnecting to the pairing service — tap Connect again in a second.");
+        } else if (waited >= 8000) {
+          clearInterval(waitTimer);
+          setStatus("Pairing service is not responding. Check your internet connection and refresh.");
+        }
+      }, 200);
+      return;
+    }
+    clearConnectTimer();
+    connBadge.textContent = "Connecting…";
     setStatus(`Connecting to ${pin}…`);
-    const conn = peer.connect(ROOM_PREFIX + pin, { reliable: true, serialization: "none" });
+    let conn;
+    try {
+      // PeerJS names its raw data-channel serializer "raw" (Serialization.None = "raw").
+      conn = peer.connect(ROOM_PREFIX + pin, { reliable: true, serialization: "raw" });
+    } catch (err) {
+      connBadge.textContent = "Ready to pair";
+      setStatus(`Could not start the connection: ${err.message || err}`);
+      showToast("Connection failed");
+      return;
+    }
+    pendingConn = conn;
     bindConnection(conn, `Connected to ${pin}`);
+    connectTimer = setTimeout(() => {
+      if (pendingConn === conn && !conn.open) {
+        pendingConn = null;
+        try {
+          conn.close();
+        } catch (_) {}
+        connBadge.textContent = peerOpen ? "Ready to pair" : "Connection timed out";
+        setStatus("Could not reach that device. Make sure the code is still shown on the other device, both tabs stay open, and both devices have internet.");
+        showToast("Connection timed out");
+      }
+    }, CONNECT_TIMEOUT_MS);
   };
 
   // UI listeners
