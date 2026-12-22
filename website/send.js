@@ -1,7 +1,9 @@
 (() => {
   const ROOM_PREFIX = "lanxfer-web-v1-";
-  const CHUNK_SIZE = 64 * 1024; // 64 KiB for smooth WebRTC compatibility across iOS/Android/Desktop
-  const BUFFER_HIGH = 1 * 1024 * 1024;
+  const CHUNK_SIZE = 256 * 1024; // 256 KiB chunks (max reliable SCTP batch without fragmentation stall)
+  const BUFFER_HIGH = 8 * 1024 * 1024; // 8 MiB send window
+  const BUFFER_LOW = 2 * 1024 * 1024;  // Wake immediately via bufferedamountlow event
+  const WRITE_BATCH_BYTES = 2 * 1024 * 1024; // Batch disk writes to 2 MiB on receiver
 
   // Theme toggle
   const html = document.documentElement;
@@ -54,6 +56,8 @@
   let pendingOffer = null;
   let activeRecv = null;
   let sendingCancelled = false;
+  let currentSendId = null;
+  let resolveAccept = null;
 
   const fmtBytes = (b) => {
     if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(2)} GB`;
@@ -71,6 +75,10 @@
 
   const setStatus = (msg) => {
     statusText.textContent = msg;
+  };
+
+  const sendCtrl = (conn, obj) => {
+    conn.send(JSON.stringify(obj));
   };
 
   const generatePin = () => {
@@ -117,9 +125,22 @@
     if (stateText) row.querySelector(".progress-state").textContent = stateText;
   };
 
+  const flushRecvBatch = async (recv) => {
+    if (!recv.writable || recv.writeQueue.length === 0) return;
+    const parts = recv.writeQueue;
+    recv.writeQueue = [];
+    recv.writeQueueBytes = 0;
+    const blob = new Blob(parts);
+    await recv.writable.write(blob);
+  };
+
   const bindConnection = (conn, label) => {
     activeConn = conn;
     conn.on("open", () => {
+      if (conn.dataChannel) {
+        conn.dataChannel.binaryType = "arraybuffer";
+        conn.dataChannel.bufferedAmountLowThreshold = BUFFER_LOW;
+      }
       connectGrid.hidden = true;
       transferPanel.hidden = false;
       connBadge.textContent = "Connected directly";
@@ -127,29 +148,45 @@
       showToast("Devices connected!");
     });
 
-    conn.on("data", async (data) => {
-      // Binary chunk
-      if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+    conn.on("data", async (raw) => {
+      // Binary chunk (raw ArrayBuffer — zero BinaryPack overhead!)
+      if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {
         if (!activeRecv) return;
-        const u8 = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        const u8 = raw instanceof ArrayBuffer
+          ? new Uint8Array(raw)
+          : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+
         if (activeRecv.writable) {
-          await activeRecv.writable.write(u8);
+          activeRecv.writeQueue.push(u8);
+          activeRecv.writeQueueBytes += u8.byteLength;
+          if (activeRecv.writeQueueBytes >= WRITE_BATCH_BYTES) {
+            await flushRecvBatch(activeRecv);
+          }
         } else {
           activeRecv.chunks.push(u8);
         }
+
         activeRecv.received += u8.byteLength;
-        const elapsed = Math.max(0.001, (performance.now() - activeRecv.startedAt) / 1000);
-        const speed = `${fmtBytes(activeRecv.received / elapsed)}/s`;
         const now = performance.now();
         if (now - activeRecv.lastUi > 120 || activeRecv.received >= activeRecv.size) {
           activeRecv.lastUi = now;
-          updateRow(activeRecv.row, activeRecv.received, activeRecv.size, speed);
+          const elapsed = Math.max(0.001, (now - activeRecv.startedAt) / 1000);
+          updateRow(activeRecv.row, activeRecv.received, activeRecv.size, `${fmtBytes(activeRecv.received / elapsed)}/s`);
         }
         return;
       }
 
-      // Control JSON messages
+      // Control JSON string
+      let data = raw;
+      if (typeof raw === "string") {
+        try {
+          data = JSON.parse(raw);
+        } catch (_) {
+          return;
+        }
+      }
       if (!data || typeof data !== "object") return;
+
       if (data.type === "offer") {
         pendingOffer = data;
         incomingTitle.textContent = `Incoming: ${data.name}`;
@@ -161,13 +198,16 @@
       } else if (data.type === "decline" && data.id === currentSendId) {
         if (resolveAccept) resolveAccept(false);
       } else if (data.type === "done" && activeRecv && data.id === activeRecv.id) {
-        if (activeRecv.writable) {
-          await activeRecv.writable.close();
+        const recv = activeRecv;
+        activeRecv = null;
+        if (recv.writable) {
+          await flushRecvBatch(recv);
+          await recv.writable.close();
         } else {
-          const blob = new Blob(activeRecv.chunks, { type: activeRecv.mime || "application/octet-stream" });
+          const blob = new Blob(recv.chunks, { type: recv.mime || "application/octet-stream" });
           const a = document.createElement("a");
           a.href = URL.createObjectURL(blob);
-          a.download = activeRecv.name;
+          a.download = recv.name;
           document.body.appendChild(a);
           a.click();
           setTimeout(() => {
@@ -175,9 +215,8 @@
             a.remove();
           }, 1000);
         }
-        updateRow(activeRecv.row, activeRecv.size, activeRecv.size, "Saved", "Completed");
-        showToast(`Saved ${activeRecv.name}`);
-        activeRecv = null;
+        updateRow(recv.row, recv.size, recv.size, "Saved", "Completed");
+        showToast(`Saved ${recv.name}`);
       }
     });
 
@@ -198,8 +237,16 @@
     });
   };
 
-  let currentSendId = null;
-  let resolveAccept = null;
+  const waitForBufferLow = (dc) =>
+    new Promise((resolve) => {
+      const done = () => {
+        dc.removeEventListener("bufferedamountlow", done);
+        resolve();
+      };
+      dc.addEventListener("bufferedamountlow", done, { once: true });
+      // Safety fallback if threshold was already crossed before listener attached
+      if (dc.bufferedAmount <= BUFFER_LOW) done();
+    });
 
   const startHost = () => {
     if (peer) {
@@ -227,7 +274,6 @@
     peer.on("open", () => {
       renderQr(myPin);
       connBadge.textContent = "Ready to pair";
-      // Auto-join if ?code=XXXX is in the URL (e.g. scanned from a phone camera!)
       const urlCode = new URLSearchParams(location.search).get("code");
       if (urlCode && /^\d{4}$/.test(urlCode)) {
         joinPinInput.value = urlCode;
@@ -259,11 +305,12 @@
       return;
     }
     setStatus(`Connecting to ${pin}…`);
-    const conn = peer.connect(ROOM_PREFIX + pin, { reliable: true });
+    // serialization: "none" avoids PeerJS BinaryPack wrapping for raw wire-speed binary transfers.
+    const conn = peer.connect(ROOM_PREFIX + pin, { reliable: true, serialization: "none" });
     bindConnection(conn, `Connected to ${pin}`);
   };
 
-  // Send files sequentially over WebRTC DataChannel with backpressure
+  // Send files sequentially using raw RTCDataChannel + event-driven backpressure
   const sendFiles = async (fileList) => {
     if (!activeConn || !activeConn.open) {
       showToast("Connect to a device first");
@@ -276,7 +323,7 @@
       currentSendId = id;
       const row = createRow(id, file.name, file.size, "Waiting for Accept");
 
-      activeConn.send({
+      sendCtrl(activeConn, {
         type: "offer",
         id,
         name: file.name,
@@ -302,11 +349,15 @@
 
       while (offset < file.size && !sendingCancelled) {
         if (dc && dc.bufferedAmount > BUFFER_HIGH) {
-          await new Promise((r) => setTimeout(r, 20));
+          await waitForBufferLow(dc);
           continue;
         }
         const slice = await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer();
-        activeConn.send(slice);
+        if (dc && dc.readyState === "open") {
+          dc.send(slice);
+        } else {
+          activeConn.send(slice);
+        }
         offset += slice.byteLength;
         const now = performance.now();
         if (now - lastUi > 120 || offset >= file.size) {
@@ -317,7 +368,7 @@
       }
 
       if (!sendingCancelled) {
-        activeConn.send({ type: "done", id });
+        sendCtrl(activeConn, { type: "done", id });
         updateRow(row, file.size, file.size, "Sent", "Completed");
         showToast(`Sent ${file.name}`);
       }
@@ -337,7 +388,6 @@
         const handle = await window.showSaveFilePicker({ suggestedName: offer.name });
         writable = await handle.createWritable();
       } catch (_) {
-        // Fallback to in-memory Blob download if user cancels picker or browser restricts it
         writable = null;
       }
     }
@@ -349,18 +399,20 @@
       size: offer.size,
       mime: offer.mime,
       writable,
+      writeQueue: [],
+      writeQueueBytes: 0,
       chunks: [],
       received: 0,
       startedAt: performance.now(),
       lastUi: 0,
       row,
     };
-    activeConn.send({ type: "accept", id: offer.id });
+    sendCtrl(activeConn, { type: "accept", id: offer.id });
   });
 
   declineBtn.addEventListener("click", () => {
     if (!pendingOffer || !activeConn) return;
-    activeConn.send({ type: "decline", id: pendingOffer.id });
+    sendCtrl(activeConn, { type: "decline", id: pendingOffer.id });
     pendingOffer = null;
     incomingCard.hidden = true;
     showToast("Declined file");
