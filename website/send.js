@@ -1,9 +1,58 @@
 (() => {
   const ROOM_PREFIX = "lanxfer-web-v1-";
-  const CHUNK_SIZE = 256 * 1024;
+  // Keep SCTP messages within the 64 KiB default max-message-size so Safari
+  // and Firefox can send/receive the same chunks as Chrome.
+  const CHUNK_SIZE = 64 * 1024;
   const BUFFER_HIGH = 8 * 1024 * 1024;
   const BUFFER_LOW = 2 * 1024 * 1024;
   const WRITE_BATCH_BYTES = 2 * 1024 * 1024;
+
+  // STUN discovers public addresses; TURN relays traffic when a direct path is
+  // blocked (different networks, CGNAT/cellular, guest Wi-Fi or iOS restrictions).
+  // The PeerJS public TURN server is no longer available, so include several
+  // public relays (UDP + TCP) as fallbacks. DTLS still encrypts traffic end to end.
+  const ICE_SERVERS = [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun.cloudflare.com:3478" },
+    {
+      urls: [
+        "turn:188.40.107.24:3478",
+        "turn:188.40.107.24:3478?transport=tcp",
+        "turn:turn.bettercrewl.ink:3478",
+        "turn:turn.bettercrewl.ink:3478?transport=tcp",
+      ],
+      username: "M9DRVaByiujoXeuYAAAG",
+      credential: "TpHR9HQNZ8taxjb3",
+    },
+    {
+      urls: [
+        "turn:146.190.244.213:3478",
+        "turn:146.190.244.213:3478?transport=tcp",
+        "turn:turn.quickblox.com:3478",
+        "turn:turn.quickblox.com:3478?transport=tcp",
+      ],
+      username: "quickblox",
+      credential: "baccb97ba2d92d71e26eb9886da5f1e0",
+    },
+    {
+      urls: [
+        "turn:152.67.9.43:3478",
+        "turn:152.67.9.43:3478?transport=tcp",
+        "turn:152.67.9.43:443?transport=tcp",
+      ],
+      username: "contus",
+      credential: "SAE@admin",
+    },
+    {
+      urls: [
+        "turn:47.96.130.35:3478",
+        "turn:47.96.130.35:3478?transport=tcp",
+      ],
+      username: "webrtc",
+      credential: "Webrtc987123654",
+    },
+  ];
 
   const STORAGE = {
     theme: "lanxfer-theme",
@@ -93,7 +142,7 @@
   let connectTimer = null;
   let peerOpen = false;
   let hostPin = "";
-  const CONNECT_TIMEOUT_MS = 20000;
+  const CONNECT_TIMEOUT_MS = 30000;
 
   const clearConnectTimer = () => {
     if (connectTimer) {
@@ -526,7 +575,9 @@
 
   const bindConnection = (conn, fallbackLabel) => {
     activeConn = conn;
+    let connOpened = false;
     conn.on("open", () => {
+      connOpened = true;
       if (pendingConn === conn) pendingConn = null;
       clearConnectTimer();
       if (conn.dataChannel) {
@@ -543,6 +594,9 @@
     });
 
     conn.on("data", async (raw) => {
+      if (raw instanceof Blob) {
+        raw = await raw.arrayBuffer();
+      }
       // Raw binary chunk
       if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {
         if (!activeRecv) return;
@@ -673,8 +727,20 @@
       }
     });
 
+    conn.on("iceStateChanged", (iceState) => {
+      if (connOpened || pendingConn !== conn) return;
+      if (iceState === "checking") {
+        setStatus("Negotiating a direct connection…");
+      } else if (iceState === "connected" || iceState === "completed") {
+        setStatus("Securing connection…");
+      } else if (iceState === "disconnected") {
+        setStatus("Connection interrupted — retrying…");
+      }
+    });
+
     conn.on("close", () => {
-      if (pendingConn === conn) pendingConn = null;
+      const wasPending = pendingConn === conn;
+      if (wasPending) pendingConn = null;
       clearConnectTimer();
       if (activeConn === conn) activeConn = null;
       if (activeSend) {
@@ -687,8 +753,13 @@
       transferPanel.hidden = true;
       connectGrid.hidden = false;
       connBadge.textContent = peerOpen ? "Ready to pair" : "Disconnected";
-      setStatus("Connection closed. Ready to pair again.");
-      showToast("Disconnected");
+      if (wasPending && !connOpened) {
+        setStatus("Could not connect to that device. Make sure both tabs stay open and try again — if one device is an iPhone, allow Local Network access when prompted.");
+        showToast("Could not connect");
+      } else {
+        setStatus("Connection closed. Ready to pair again.");
+        showToast("Disconnected");
+      }
     });
 
     conn.on("error", (err) => {
@@ -706,11 +777,17 @@
 
   const waitForBufferLow = (dc) =>
     new Promise((resolve) => {
+      let poll = null;
       const done = () => {
         dc.removeEventListener("bufferedamountlow", done);
+        if (poll) clearInterval(poll);
         resolve();
       };
       dc.addEventListener("bufferedamountlow", done, { once: true });
+      // Safari can miss the bufferedamountlow event; poll as a safety net.
+      poll = setInterval(() => {
+        if (dc.bufferedAmount <= BUFFER_LOW) done();
+      }, 100);
       if (dc.bufferedAmount <= BUFFER_LOW) done();
     });
 
@@ -753,6 +830,8 @@
 
       updateRow(row, 0, file.size, "Sending…", "Transferring");
       const dc = activeConn.dataChannel;
+      const maxMessageSize = activeConn.peerConnection?.sctp?.maxMessageSize;
+      const chunkSize = maxMessageSize > 0 ? Math.min(CHUNK_SIZE, maxMessageSize) : CHUNK_SIZE;
       const hasher = await createBlake3Hasher();
       const startedAt = performance.now();
       let offset = 0;
@@ -769,13 +848,21 @@
           await waitForBufferLow(dc);
           continue;
         }
-        const slice = await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer();
+        const slice = await file.slice(offset, offset + chunkSize).arrayBuffer();
         if (hasher) hasher.update(new Uint8Array(slice));
-        if (dc && dc.readyState === "open") {
-          dc.send(slice);
-        } else if (activeConn && activeConn.open) {
-          activeConn.send(slice);
-        } else {
+        try {
+          if (dc && dc.readyState === "open") {
+            dc.send(slice);
+          } else if (activeConn && activeConn.open) {
+            activeConn.send(slice);
+          } else {
+            break;
+          }
+        } catch (err) {
+          updateRow(row, offset, file.size, `Send failed: ${err.message || err}`, "Error", true);
+          addHistory({ name: displayName, size: file.size, direction: "Sent", peer: peerName, state: "Failed" });
+          showToast("Transfer failed — connection may have closed");
+          activeSend.cancelled = true;
           break;
         }
         offset += slice.byteLength;
@@ -920,7 +1007,7 @@
 
     const p = new window.Peer(ROOM_PREFIX + hostPin, {
       debug: 0,
-      config: { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] },
+      config: { iceServers: ICE_SERVERS },
     });
     peer = p;
 

@@ -89,6 +89,14 @@ All 30 workspace tests pass (unit tests, resume/corruption checks, paginated man
 2. On device B, scan the QR code with the in-app scanner (or phone camera), or type the 4-digit code manually. You can also copy the code on device A and paste it on device B.
 3. Both devices verify the TLS 1.3 fingerprint and save each other under **Settings → Trusted devices**.
 
+## Browser version (`/send`)
+
+The static web app in `website/` (deployed at `/send`) offers the same pairing and transfer flow in the browser:
+
+- Pair with the 4-digit code or QR link; both tabs must stay open and both devices need internet access for signaling.
+- Transfers use WebRTC data channels (DTLS-encrypted end to end) with streaming BLAKE3 verification.
+- STUN discovers a direct path on the local network. If a direct connection is blocked (different networks, cellular/CGNAT, guest Wi-Fi, or iOS restrictions), the page automatically falls back to public TURN relays so pairing still completes.
+
 ## Known limitations
 
 - Android identity key currently lives in app-private storage (`allowBackup="false"`) rather than hardware-backed Keystore.
