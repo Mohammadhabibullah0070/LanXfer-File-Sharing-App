@@ -1035,17 +1035,21 @@ fn main() -> Result<()> {
             let raw_trim = raw.trim();
             let addr_input = ui.get_pair_target_addr().to_string();
 
-            let (addr, expected_fp, tok, peer_label): (SocketAddr, Option<[u8; 32]>, PairingToken, String) =
+            let (addrs, expected_fp, tok, peer_label): (Vec<SocketAddr>, Option<[u8; 32]>, PairingToken, String) =
                 if raw_trim.len() == 4 && raw_trim.bytes().all(|b| b.is_ascii_digit()) {
-                    let Ok(parsed_addr) = addr_input.trim().parse::<SocketAddr>() else {
-                        toast("Enter the other device's IP:port".into());
-                        return;
-                    };
                     let Ok(tok) = PairingToken::from_pin(raw_trim) else {
                         toast("Code must be exactly 4 digits".into());
                         return;
                     };
-                    (parsed_addr, None, tok, parsed_addr.to_string())
+                    if let Ok(parsed_addr) = addr_input.trim().parse::<SocketAddr>() {
+                        (vec![parsed_addr], None, tok, parsed_addr.to_string())
+                    } else if !addr_input.trim().is_empty() {
+                        toast("Invalid IP:port — clear it to auto-find on Wi-Fi".into());
+                        return;
+                    } else {
+                        // Auto-discover nearby LanXfer peers over mDNS in the background.
+                        (Vec::new(), None, tok, format!("device with code {raw_trim}"))
+                    }
                 } else {
                     let offer = match QrPairingOffer::parse_qr_payload(raw_trim) {
                         Ok(o) => o,
@@ -1076,51 +1080,105 @@ fn main() -> Result<()> {
                         toast("No reachable address in QR code".into());
                         return;
                     };
-                    (addr, Some(fp), tok, offer.device_name)
+                    (vec![addr], Some(fp), tok, offer.device_name)
                 };
 
-            toast(format!("Pairing with {peer_label}…"));
+            toast(if addrs.is_empty() {
+                "Searching Wi-Fi for matching device…".into()
+            } else {
+                format!("Pairing with {peer_label}…")
+            });
             let weak_bg = weak.clone();
             let id_bg = id.clone();
             let name_bg = name.clone();
             let st_bg = Arc::clone(&st);
+            let self_short_id: String = id.fingerprint_hex().chars().take(8).collect();
             rt_pair.spawn(async move {
-                let res: Result<String, String> = async {
-                    let ep = bind_client(expected_fp).map_err(|e| e.to_string())?;
-                    let conn = ep
-                        .connect(addr, "lanxfer")
-                        .map_err(|e| e.to_string())?
+                let candidate_addrs: Vec<(SocketAddr, String)> = if addrs.is_empty() {
+                    let self_id = self_short_id;
+                    tokio::task::spawn_blocking(move || {
+                        discovery::browse_with_diagnostics(Duration::from_secs(2))
+                            .map(|rep| {
+                                rep.peers
+                                    .into_iter()
+                                    .filter(|p| p.short_id != self_id)
+                                    .filter_map(|p| {
+                                        let a = p
+                                            .addrs
+                                            .iter()
+                                            .find(|x| x.is_ipv4())
+                                            .or_else(|| p.addrs.first())
+                                            .copied()?;
+                                        Some((a, p.display_name))
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default()
+                    })
+                    .await
+                    .unwrap_or_default()
+                } else {
+                    addrs.into_iter().map(|a| (a, peer_label.clone())).collect()
+                };
+
+                if candidate_addrs.is_empty() {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_bg.upgrade() {
+                            ui.set_toast_text("No nearby device found — open Pair on the other device or enter IP:port".into());
+                        }
+                    });
+                    return;
+                }
+
+                let mut last_err = String::from("no device accepted that code");
+                let mut paired_name: Option<String> = None;
+                for (addr, label) in candidate_addrs {
+                    let attempt: Result<String, String> = async {
+                        let ep = bind_client(expected_fp).map_err(|e| e.to_string())?;
+                        let conn = ep
+                            .connect(addr, "lanxfer")
+                            .map_err(|e| e.to_string())?
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
+                        let peer_ip = addr.ip().to_string();
+                        let paired = send_pair_request_stream(
+                            &mut send,
+                            &mut recv,
+                            &id_bg,
+                            &name_bg,
+                            &peer_ip,
+                            &tok,
+                            &st_bg,
+                        )
                         .await
                         .map_err(|e| e.to_string())?;
-                    let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
-                    let peer_ip = addr.ip().to_string();
-                    let paired = send_pair_request_stream(
-                        &mut send,
-                        &mut recv,
-                        &id_bg,
-                        &name_bg,
-                        &peer_ip,
-                        &tok,
-                        &st_bg,
-                    )
-                    .await
-                    .map_err(|e| e.to_string())?;
-                    let _ = send.finish();
-                    conn.close(0u32.into(), b"paired");
-                    Ok(paired)
+                        let _ = send.finish();
+                        conn.close(0u32.into(), b"paired");
+                        Ok(paired)
+                    }
+                    .await;
+                    match attempt {
+                        Ok(_) => {
+                            paired_name = Some(label);
+                            break;
+                        }
+                        Err(e) => {
+                            last_err = e;
+                        }
+                    }
                 }
-                .await;
 
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak_bg.upgrade() {
-                        match res {
-                            Ok(_) => {
+                        match paired_name {
+                            Some(name) => {
                                 ui.set_pair_invite_input("".into());
                                 ui.invoke_refresh_trusted_clicked();
-                                ui.set_toast_text(format!("Paired with {peer_label}").into());
+                                ui.set_toast_text(format!("Paired with {name}").into());
                             }
-                            Err(err) => {
-                                ui.set_toast_text(format!("Pairing failed: {err}").into());
+                            None => {
+                                ui.set_toast_text(format!("Pairing failed: {last_err}").into());
                             }
                         }
                     }
