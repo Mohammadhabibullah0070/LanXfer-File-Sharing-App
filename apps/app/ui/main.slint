@@ -478,6 +478,7 @@ export component MainWindow inherits Window {
                     vertical-stretch: 1;
                     VerticalLayout {
                         spacing: 16px;
+                        padding-bottom: 24px;
 
                         if root.pending-incoming: WarmCard {
                             emphasized: false;
@@ -524,6 +525,7 @@ export component MainWindow inherits Window {
                     vertical-stretch: 1;
                     VerticalLayout {
                         spacing: 16px;
+                        padding-bottom: 24px;
 
                         WarmCard {
                             VerticalLayout {
@@ -560,9 +562,13 @@ export component MainWindow inherits Window {
                                 Rectangle {
                                     border-radius: Tokens.r-inner; background: Tokens.surface-soft;
                                     border-width: 1px; border-color: Tokens.border;
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.copy-qr-clicked(); }
+                                    }
                                     VerticalLayout {
                                         padding: 14px; spacing: 4px; alignment: center;
-                                        Text { text: "4-DIGIT PAIRING CODE"; color: Tokens.text-muted; font-size: 10px; font-weight: 700; horizontal-alignment: center; }
+                                        Text { text: "4-DIGIT PAIRING CODE • TAP TO COPY"; color: Tokens.text-muted; font-size: 10px; font-weight: 700; horizontal-alignment: center; }
                                         Text { text: root.pair-pin-display; color: Tokens.accent; font-size: 32px; font-weight: 800; letter-spacing: 8px; horizontal-alignment: center; }
                                     }
                                 }
@@ -570,12 +576,12 @@ export component MainWindow inherits Window {
                                     alignment: start;
                                     spacing: 10px;
                                     PillButton { variant: "primary"; icon: "qr"; label: "Generate code"; clicked => { root.generate-qr-clicked(); } }
-                                    PillButton { icon: "file"; label: "Copy code"; clicked => { root.copy-qr-clicked(); } }
+                                    PillButton { icon: "file"; label: "Copy 4-digit code"; clicked => { root.copy-qr-clicked(); } }
                                 }
                                 if root.is-compact: VerticalLayout {
                                     spacing: 10px;
                                     PillButton { variant: "primary"; icon: "qr"; label: "Generate code"; clicked => { root.generate-qr-clicked(); } }
-                                    PillButton { icon: "file"; label: "Copy code"; clicked => { root.copy-qr-clicked(); } }
+                                    PillButton { icon: "file"; label: "Copy 4-digit code"; clicked => { root.copy-qr-clicked(); } }
                                 }
                             }
                         }

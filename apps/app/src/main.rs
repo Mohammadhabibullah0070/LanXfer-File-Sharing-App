@@ -659,6 +659,12 @@ fn main() -> Result<()> {
                                     trust_label: "Nearby".into(),
                                 })
                                 .collect();
+                            if let Some(first) = report.peers.first()
+                                && ui.get_pair_target_addr().is_empty()
+                                && let Some(addr) = first.addrs.iter().find(|a| a.is_ipv4()).or_else(|| first.addrs.first())
+                            {
+                                ui.set_pair_target_addr(addr.to_string().into());
+                            }
                             if let Ok(mut g) = cache_bg.lock() {
                                 *g = report.peers;
                             }
