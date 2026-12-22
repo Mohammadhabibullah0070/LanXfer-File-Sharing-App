@@ -1,29 +1,29 @@
 (() => {
   const ROOM_PREFIX = "lanxfer-web-v1-";
-  // Keep SCTP messages within the 64 KiB default max-message-size so Safari
-  // and Firefox can send/receive the same chunks as Chrome.
-  const CHUNK_SIZE = 64 * 1024;
+  // Use the largest SCTP message the browser negotiates (256 KiB on Chrome /
+  // Android, 64 KiB fallback for older Safari/Firefox).
+  const MAX_CHUNK_SIZE = 256 * 1024;
+  const FALLBACK_CHUNK_SIZE = 64 * 1024;
   const BUFFER_HIGH = 8 * 1024 * 1024;
-  const BUFFER_LOW = 2 * 1024 * 1024;
+  const BUFFER_LOW = 4 * 1024 * 1024;
   const WRITE_BATCH_BYTES = 2 * 1024 * 1024;
 
   // STUN discovers public addresses; TURN relays traffic when a direct path is
   // blocked (different networks, CGNAT/cellular, guest Wi-Fi or iOS restrictions).
-  // The PeerJS public TURN server is no longer available, so include several
-  // public relays (UDP + TCP) as fallbacks. DTLS still encrypts traffic end to end.
+  // Closest relays first so ICE prefers the lowest-latency path when relaying.
+  // DTLS still encrypts traffic end to end through relays.
   const ICE_SERVERS = [
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
     { urls: "stun:stun.cloudflare.com:3478" },
     {
       urls: [
-        "turn:188.40.107.24:3478",
-        "turn:188.40.107.24:3478?transport=tcp",
-        "turn:turn.bettercrewl.ink:3478",
-        "turn:turn.bettercrewl.ink:3478?transport=tcp",
+        "turn:152.67.9.43:3478",
+        "turn:152.67.9.43:3478?transport=tcp",
+        "turn:152.67.9.43:443?transport=tcp",
       ],
-      username: "M9DRVaByiujoXeuYAAAG",
-      credential: "TpHR9HQNZ8taxjb3",
+      username: "contus",
+      credential: "SAE@admin",
     },
     {
       urls: [
@@ -37,12 +37,13 @@
     },
     {
       urls: [
-        "turn:152.67.9.43:3478",
-        "turn:152.67.9.43:3478?transport=tcp",
-        "turn:152.67.9.43:443?transport=tcp",
+        "turn:188.40.107.24:3478",
+        "turn:188.40.107.24:3478?transport=tcp",
+        "turn:turn.bettercrewl.ink:3478",
+        "turn:turn.bettercrewl.ink:3478?transport=tcp",
       ],
-      username: "contus",
-      credential: "SAE@admin",
+      username: "M9DRVaByiujoXeuYAAAG",
+      credential: "TpHR9HQNZ8taxjb3",
     },
     {
       urls: [
@@ -573,6 +574,37 @@
     await recv.writable.write(new Blob(parts));
   };
 
+  const updateConnectionPath = async (conn) => {
+    if (!conn || activeConn !== conn) return;
+    try {
+      const pc = conn.peerConnection;
+      if (!pc || typeof pc.getStats !== "function") return;
+      const stats = await pc.getStats();
+      let pair = null;
+      let selectedId = null;
+      stats.forEach((report) => {
+        if (report.type === "transport" && report.selectedCandidatePairId) {
+          selectedId = report.selectedCandidatePairId;
+        }
+      });
+      if (selectedId) pair = stats.get(selectedId);
+      if (!pair) {
+        stats.forEach((report) => {
+          if (report.type === "candidate-pair" && (report.selected || report.nominated) && report.state === "succeeded") {
+            pair = report;
+          }
+        });
+      }
+      if (!pair) return;
+      const local = stats.get(pair.localCandidateId);
+      const remote = stats.get(pair.remoteCandidateId);
+      const relayed = local?.candidateType === "relay" || remote?.candidateType === "relay";
+      if (activeConn === conn) {
+        connBadge.textContent = relayed ? "Connected via relay" : "Connected directly";
+      }
+    } catch (_) {}
+  };
+
   const bindConnection = (conn, fallbackLabel) => {
     activeConn = conn;
     let connOpened = false;
@@ -591,6 +623,8 @@
       connectedTitle.textContent = fallbackLabel || "Connected";
       setStatus("Connected — ready to share files.");
       showToast("Devices connected!");
+      updateConnectionPath(conn);
+      setTimeout(() => updateConnectionPath(conn), 750);
     });
 
     conn.on("data", async (raw) => {
@@ -787,7 +821,7 @@
       // Safari can miss the bufferedamountlow event; poll as a safety net.
       poll = setInterval(() => {
         if (dc.bufferedAmount <= BUFFER_LOW) done();
-      }, 100);
+      }, 20);
       if (dc.bufferedAmount <= BUFFER_LOW) done();
     });
 
@@ -831,11 +865,18 @@
       updateRow(row, 0, file.size, "Sending…", "Transferring");
       const dc = activeConn.dataChannel;
       const maxMessageSize = activeConn.peerConnection?.sctp?.maxMessageSize;
-      const chunkSize = maxMessageSize > 0 ? Math.min(CHUNK_SIZE, maxMessageSize) : CHUNK_SIZE;
+      const chunkSize = maxMessageSize > 0 ? Math.min(MAX_CHUNK_SIZE, maxMessageSize) : FALLBACK_CHUNK_SIZE;
+      const readChunk = (start) =>
+        file
+          .slice(start, Math.min(file.size, start + chunkSize))
+          .arrayBuffer()
+          .catch(() => null);
       const hasher = await createBlake3Hasher();
       const startedAt = performance.now();
       let offset = 0;
       let lastUi = 0;
+      // Read one chunk ahead so slow mobile storage never starves the data channel.
+      let pendingRead = file.size > 0 ? readChunk(0) : null;
 
       while (offset < file.size && activeSend && !activeSend.cancelled) {
         if (activeSend.paused) {
@@ -848,7 +889,16 @@
           await waitForBufferLow(dc);
           continue;
         }
-        const slice = await file.slice(offset, offset + chunkSize).arrayBuffer();
+        const slice = await pendingRead;
+        if (!slice) {
+          updateRow(row, offset, file.size, "Could not read file", "Error", true);
+          addHistory({ name: displayName, size: file.size, direction: "Sent", peer: peerName, state: "Failed" });
+          showToast("Could not read the selected file");
+          activeSend.cancelled = true;
+          break;
+        }
+        const nextOffset = offset + slice.byteLength;
+        pendingRead = nextOffset < file.size ? readChunk(nextOffset) : null;
         if (hasher) hasher.update(new Uint8Array(slice));
         try {
           if (dc && dc.readyState === "open") {
@@ -865,7 +915,7 @@
           activeSend.cancelled = true;
           break;
         }
-        offset += slice.byteLength;
+        offset = nextOffset;
         const now = performance.now();
         if (now - lastUi > 120 || offset >= file.size) {
           lastUi = now;
