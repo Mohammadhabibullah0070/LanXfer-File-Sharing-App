@@ -8,7 +8,7 @@ A fast, private LAN file transfer app built in Rust and Slint. Send files and fo
 - **No internet required.** Devices find each other locally over mDNS (`mdns-sd`), or you can type an `IP:port` directly.
 - **Handles real folders and large files.** Streams in bounded chunks to `.part` files, saves verified chunk checkpoints in SQLite, preserves nested and empty directories, and renames atomically once complete.
 - **Both sides stay in sync.** Pause, resume, or cancel from either the sender or the receiver and both screens update together.
-- **Explicit approval & pairing.** Incoming transfers ask before saving. You can also pair devices using a 120-second QR code or invite string, pin their TLS 1.3 fingerprint, and revoke trusted devices anytime.
+- **Explicit approval & pairing.** Incoming transfers ask before saving. You can also pair devices with a 10-minute QR code or 4-digit code (scan, copy, or type it manually), pin their TLS 1.3 fingerprint, and revoke trusted devices anytime.
 - **Conflict policies.** Choose *Ask*, *Keep Both*, *Skip Existing*, or *Replace Existing* right from Settings—updates the receiver live.
 - **Android storage done properly.** Uses Android's Storage Access Framework for picking files/folders and choosing a persistent custom save folder so received files show up in Files and Gallery.
 
@@ -85,15 +85,12 @@ All 30 workspace tests pass (unit tests, resume/corruption checks, paginated man
 
 ## Pairing two devices
 
-1. Open **Pair** on device A and tap **Generate pairing offer**.
-2. Tap **Copy invite code** (or scan the QR code and copy the text).
-3. On device B, open **Pair → Accept a pairing invite**, paste the code, and tap **Pair now**.
-
-Both devices verify the TLS 1.3 fingerprint and save each other under **Settings → Trusted devices**.
+1. Open **Pair** on device A and tap **Generate**. A QR code and a 4-digit code are created and stay valid for **10 minutes**.
+2. On device B, scan the QR code with the in-app scanner (or phone camera), or type the 4-digit code manually. You can also copy the code on device A and paste it on device B.
+3. Both devices verify the TLS 1.3 fingerprint and save each other under **Settings → Trusted devices**.
 
 ## Known limitations
 
-- No in-app camera QR scanner on Android yet (use paste invite code for now).
 - Android identity key currently lives in app-private storage (`allowBackup="false"`) rather than hardware-backed Keystore.
 - Windows `.msi` requires WiX Toolset v4+ (`scripts/lanxfer.wxs` is included); Android builds are currently debug-signed APKs.
 - macOS/iOS builds from CI are unsigned; real iPhone Bonjour and background behavior still need testing on physical Apple hardware.
