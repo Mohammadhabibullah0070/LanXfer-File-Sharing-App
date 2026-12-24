@@ -9,7 +9,6 @@ A fast, private LAN file transfer app built in Rust and Slint. Send files and fo
 - **Handles real folders and large files.** Streams in bounded chunks to `.part` files, saves verified chunk checkpoints in SQLite, preserves nested and empty directories, and renames atomically once complete.
 - **Both sides stay in sync.** Pause, resume, or cancel from either the sender or the receiver and both screens update together.
 - **Explicit approval & pairing.** Incoming transfers ask before saving. You can also pair devices with a 10-minute QR code or 4-digit code (scan, copy, or type it manually), pin their TLS 1.3 fingerprint, and revoke trusted devices anytime.
-- **Cross-network internet transfers.** When devices are not on the same LAN, Windows and Android can pair with a 4-digit internet code and transfer over encrypted WebRTC data channels—native↔native, native↔browser, and browser↔browser. Direct peer-to-peer is tried first; blocked networks fall back to the free Cloudflare Realtime TURN relay (short-lived credentials issued by `turn-worker/`).
 - **Conflict policies.** Choose *Ask*, *Keep Both*, *Skip Existing*, or *Replace Existing* right from Settings—updates the receiver live.
 - **Android storage done properly.** Uses Android's Storage Access Framework for picking files/folders and choosing a persistent custom save folder so received files show up in Files and Gallery.
 
@@ -90,15 +89,14 @@ All 30 workspace tests pass (unit tests, resume/corruption checks, paginated man
 2. On device B, scan the QR code with the in-app scanner (or phone camera), or type the 4-digit code manually. You can also copy the code on device A and paste it on device B.
 3. Both devices verify the TLS 1.3 fingerprint and save each other under **Settings → Trusted devices**.
 
-## Cross-network transfers (`/send`, Windows, Android)
+## Browser version (`/send`)
 
-The static web app in `website/` (deployed at `/send`) and the native Windows/Android apps share the same internet transfer flow, so any two of them can exchange files across networks with a 4-digit code:
+The static web app in `website/` (deployed at `/send`) offers the same pairing and transfer flow in the browser:
 
-- **Pair over the internet.** In the native apps, open **Send** → *Internet pair* (or **Pair** → *Across the internet*) and either host a 4-digit internet code or enter the other device's code. The website shows its own 4-digit code and a join field on `/send`. Both sides exchange WebRTC offers/answers through the PeerJS signaling service; both tabs/apps must stay open during a transfer.
-- **Bidirectional & queued.** Either side can send files while connected. Native sends flatten folders into per-file relative paths (`folder/file`); browser receives preserve those paths in the selected folder. Each file is offered, accepted, verified, and queued sequentially in both directions. Empty directories cannot be represented over the internet protocol and are skipped.
-- **Same controls.** Incoming offers use the existing Accept/Decline gate, and pause/resume/cancel, conflict policies (*Ask*, *Keep Both*, *Skip*, *Replace*), BLAKE3 verification, notification, and history behave the same as LAN transfers. The status line shows whether the connection is **Direct** or **Relay (TURN)**.
-- **Encrypted relay fallback.** WebRTC data channels are DTLS-encrypted end to end; payloads are hashed with streaming BLAKE3 and verified on completion. STUN discovers a direct path on the local network. If a direct connection is blocked (different networks, cellular/CGNAT, guest Wi-Fi, or iOS restrictions), both native and browser clients fall back to TURN relays using short-lived Cloudflare Realtime TURN credentials issued by the Worker in `turn-worker/` (free tier: 1,000 GB/month, then $0.05/GB); public TURN relays remain as a fallback if the Worker is unreachable. Direct connections never use a relay.
-- **Save location:** On the website, Settings → Save folder lets Chromium browsers choose a destination folder (remembered across reloads). Without a custom folder, Chromium asks where to save each file on Accept. Browsers without the File System Access API (iOS Safari, Firefox) save to Downloads and offer a **Save to…** share-sheet button on completed files. On Android, a custom SAF save folder is supported for internet receives via internal staging and export, matching LAN behavior.
+- Pair with the 4-digit code or QR link; both tabs must stay open and both devices need internet access for signaling.
+- Transfers use WebRTC data channels (DTLS-encrypted end to end) with streaming BLAKE3 verification.
+- STUN discovers a direct path on the local network. If a direct connection is blocked (different networks, cellular/CGNAT, guest Wi-Fi, or iOS restrictions), the page falls back to TURN relays. Relayed connections use short-lived Cloudflare Realtime TURN credentials issued by the Worker in `turn-worker/` (free tier: 1,000 GB/month, then $0.05/GB); the public TURN relays remain as a fallback if the Worker is unreachable. Direct connections never use a relay.
+- **Save location:** Settings → Save folder lets Chromium browsers choose a destination folder (remembered across reloads). Without a custom folder, Chromium asks where to save each file on Accept. Browsers without the File System Access API (iOS Safari, Firefox) save to Downloads and offer a **Save to…** share-sheet button on completed files.
 
 ### Cloudflare TURN relay (`turn-worker/`)
 
@@ -116,7 +114,6 @@ The Worker in `turn-worker/` issues short-lived Cloudflare Realtime TURN credent
 - Windows `.msi` requires WiX Toolset v4+ (`scripts/lanxfer.wxs` is included); Android builds are currently debug-signed APKs.
 - macOS/iOS builds from CI are unsigned; real iPhone Bonjour and background behavior still need testing on physical Apple hardware.
 - `rustls 0.23` currently uses `ring`, which emits upstream deprecation warnings about post-quantum support.
-- Internet transfers are per-file (folders become multiple sequential offers), so empty directories are not recreated on the receiving side; LAN transfers still preserve them.
 
 ## License
 

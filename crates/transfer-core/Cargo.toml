@@ -8,12 +8,10 @@ license.workspace = true
 [dependencies]
 blake3.workspace = true
 bytes.workspace = true
-futures-util.workspace = true
 getrandom.workspace = true
 mdns-sd.workspace = true
 quinn.workspace = true
 rcgen.workspace = true
-reqwest.workspace = true
 rusqlite.workspace = true
 rustls.workspace = true
 serde.workspace = true
@@ -23,9 +21,7 @@ subtle.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
-tokio-tungstenite.workspace = true
 tracing.workspace = true
-webrtc.workspace = true
 zeroize.workspace = true
 
 [lints]

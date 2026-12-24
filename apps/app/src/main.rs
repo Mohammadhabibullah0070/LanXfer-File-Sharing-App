@@ -10,7 +10,6 @@ use tokio::sync::mpsc;
 use transfer_core::config::{ConflictPolicy, EngineConfig};
 use transfer_core::discovery::{self, DiscoveredPeer};
 use transfer_core::identity::parse_fingerprint_hex;
-use transfer_core::internet::{InternetAction, InternetConfig, InternetEvent, InternetHandle};
 use transfer_core::pairing::{
     DEFAULT_PAIR_TTL_SECS, PairingToken, QrPairingOffer, handle_pair_after_request,
     send_pair_request_stream,
@@ -293,7 +292,6 @@ fn main() -> Result<()> {
     let listen_port_state: Arc<Mutex<u16>> = Arc::new(Mutex::new(0));
     let pending_approval: Arc<Mutex<Option<tokio::sync::oneshot::Sender<bool>>>> =
         Arc::new(Mutex::new(None));
-    let pending_internet_offer: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let active_pairing: Arc<Mutex<Option<(PairingToken, u64)>>> = Arc::new(Mutex::new(None));
     let visibility_atomic = Arc::new(std::sync::atomic::AtomicI32::new(0));
     let conflict_atomic = Arc::new(std::sync::atomic::AtomicI32::new(1));
@@ -319,314 +317,6 @@ fn main() -> Result<()> {
             }
         }
     };
-
-    // Internet (WebRTC / Cloudflare TURN relay) transfer session.
-    let (internet_tx, internet_rx) = mpsc::unbounded_channel::<InternetEvent>();
-    let internet = {
-        let initial_dest = dest_dir_state
-            .lock()
-            .map(|d| d.clone())
-            .unwrap_or_else(|_| platform::default_receive_dir());
-        let initial_conflict =
-            conflict_from_index(conflict_atomic.load(std::sync::atomic::Ordering::SeqCst));
-        let cfg = InternetConfig {
-            device_name: device_name.clone(),
-            dest_dir: initial_dest,
-            conflict_policy: initial_conflict,
-            engine: EngineConfig {
-                conflict_policy: initial_conflict,
-                ..EngineConfig::default()
-            },
-        };
-        let _guard = rt.enter();
-        InternetHandle::start(Arc::clone(&store), cfg, internet_tx)
-    };
-    {
-        let (ui_ev_tx, ui_ev_rx) = std::sync::mpsc::channel::<InternetEvent>();
-        let mut rx = internet_rx;
-        rt.spawn(async move {
-            while let Some(ev) = rx.recv().await {
-                if ui_ev_tx.send(ev).is_err() {
-                    break;
-                }
-            }
-        });
-        let weak = ui.as_weak();
-        let toast = show_toast.clone();
-        let pending = Arc::clone(&pending_internet_offer);
-        let apply = move |ui: &MainWindow, ev: InternetEvent| match ev {
-            InternetEvent::Hosting { pin } => {
-                ui.set_internet_hosting(true);
-                ui.set_internet_code(pin.clone().into());
-                ui.set_internet_connected(false);
-                ui.set_internet_peer("".into());
-                ui.set_internet_path("".into());
-                toast(format!("Internet code {pin} ready"));
-            }
-            InternetEvent::Joining { pin } => {
-                ui.set_internet_hosting(false);
-                ui.set_internet_code("----".into());
-                ui.set_internet_connected(false);
-                ui.set_internet_peer("".into());
-                ui.set_internet_path("".into());
-                ui.set_internet_status(format!("Connecting to {pin}...").into());
-            }
-            InternetEvent::Connected { peer_name } => {
-                ui.set_internet_connected(true);
-                ui.set_internet_peer(peer_name.into());
-                ui.set_internet_path("".into());
-                ui.set_active_screen(1);
-            }
-            InternetEvent::ConnectionPath { relayed } => {
-                ui.set_internet_path(
-                    if relayed { "Relay (TURN)" } else { "Direct" }.into(),
-                );
-            }
-            InternetEvent::Status(s) => ui.set_internet_status(s.into()),
-            InternetEvent::Notice(s) => toast(s),
-            InternetEvent::Error(s) => {
-                if !ui.get_internet_connected() {
-                    ui.set_internet_status(s.clone().into());
-                }
-                toast(s);
-            }
-            InternetEvent::IncomingOffer {
-                id,
-                name,
-                rel_path,
-                size,
-                mime: _,
-                peer_name,
-            } => {
-                if let Ok(mut g) = pending.lock() {
-                    *g = Some(id);
-                }
-                let display = if rel_path.is_empty() {
-                    name.clone()
-                } else {
-                    rel_path
-                };
-                let summary = format!(
-                    "{peer_name} wants to send {display} over the internet ({}). Accept and save?",
-                    format_bytes(size)
-                );
-                ui.set_pending_incoming(true);
-                ui.set_pending_incoming_summary(summary.into());
-                ui.set_incoming_status("Internet transfer waiting for your approval...".into());
-                ui.set_active_screen(2);
-                platform::notify_user(
-                    "Incoming internet transfer",
-                    &format!("{peer_name} wants to send {name}"),
-                );
-                toast(format!("Incoming internet file: {name}"));
-            }
-            InternetEvent::IncomingResolved {
-                id,
-                accepted,
-                message,
-            } => {
-                let was_pending = pending
-                    .lock()
-                    .ok()
-                    .and_then(|mut g| {
-                        if g.as_deref() == Some(id.as_str()) {
-                            g.take()
-                        } else {
-                            None
-                        }
-                    })
-                    .is_some();
-                if was_pending {
-                    ui.set_pending_incoming(false);
-                }
-                ui.set_incoming_status(message.clone().into());
-                if accepted {
-                    ui.set_active_screen(4);
-                    toast(format!("Receiving over internet: {message}"));
-                } else if was_pending {
-                    toast(message);
-                }
-            }
-            InternetEvent::Progress(p) => {
-                update_transfer_model(ui, &p.snapshot, &p.title, &p.peer_name, false);
-            }
-            InternetEvent::FileSaved {
-                name,
-                verified,
-                bytes,
-                ..
-            } => {
-                ui.set_incoming_status(
-                    format!(
-                        "{} {name} ({})",
-                        if verified { "Verified & saved" } else { "Saved" },
-                        format_bytes(bytes)
-                    )
-                    .into(),
-                );
-                platform::notify_user(
-                    "File received over internet",
-                    &format!("{name} ({})", format_bytes(bytes)),
-                );
-            }
-            InternetEvent::HistoryChanged => {
-                ui.invoke_refresh_history_clicked();
-            }
-            InternetEvent::Disconnected { reason } => {
-                let was_connected = ui.get_internet_connected();
-                if let Ok(mut g) = pending.lock()
-                    && g.take().is_some()
-                {
-                    ui.set_pending_incoming(false);
-                }
-                ui.set_internet_connected(false);
-                ui.set_internet_peer("".into());
-                ui.set_internet_path("".into());
-                if ui.get_internet_hosting() {
-                    let code = ui.get_internet_code().to_string();
-                    ui.set_internet_status(
-                        format!(
-                            "{reason}. Still hosting code {code} — waiting for another device..."
-                        )
-                        .into(),
-                    );
-                } else {
-                    ui.set_internet_hosting(false);
-                    ui.set_internet_code("----".into());
-                    if was_connected {
-                        ui.set_internet_status(format!("Disconnected: {reason}").into());
-                        toast(format!("Internet disconnected: {reason}"));
-                    }
-                }
-            }
-            InternetEvent::Stopped => {
-                if let Ok(mut g) = pending.lock()
-                    && g.take().is_some()
-                {
-                    ui.set_pending_incoming(false);
-                }
-                ui.set_internet_hosting(false);
-                ui.set_internet_connected(false);
-                ui.set_internet_code("----".into());
-                ui.set_internet_peer("".into());
-                ui.set_internet_path("".into());
-                ui.set_internet_status("Not connected".into());
-            }
-        };
-        let timer = Rc::new(slint::Timer::default());
-        timer.start(
-            slint::TimerMode::Repeated,
-            Duration::from_millis(40),
-            move || {
-                while let Ok(ev) = ui_ev_rx.try_recv() {
-                    if let Some(ui) = weak.upgrade() {
-                        apply(&ui, ev);
-                    }
-                }
-            },
-        );
-        // Keep the polling timer alive until the UI event loop exits.
-        std::mem::forget(timer);
-    }
-    {
-        let weak = ui.as_weak();
-        let handle = internet.clone();
-        let toast = show_toast.clone();
-        ui.on_internet_host_clicked(move || {
-            if let Some(ui) = weak.upgrade() {
-                ui.set_internet_hosting(true);
-                ui.set_internet_code("----".into());
-                ui.set_internet_connected(false);
-                ui.set_internet_peer("".into());
-                ui.set_internet_path("".into());
-                ui.set_internet_status("Registering your 4-digit internet code...".into());
-            }
-            handle.host();
-            toast("Starting internet host...".into());
-        });
-    }
-    {
-        let weak = ui.as_weak();
-        let handle = internet.clone();
-        let toast = show_toast.clone();
-        ui.on_internet_join_clicked(move |raw| {
-            let code = raw.trim().to_owned();
-            if code.len() != 4 || !code.bytes().all(|b| b.is_ascii_digit()) {
-                toast("Enter a 4-digit internet code".into());
-                return;
-            }
-            if let Some(ui) = weak.upgrade() {
-                ui.set_internet_hosting(false);
-                ui.set_internet_code("----".into());
-                ui.set_internet_connected(false);
-                ui.set_internet_peer("".into());
-                ui.set_internet_path("".into());
-                ui.set_internet_status(format!("Connecting to {code}...").into());
-            }
-            handle.join(code.clone());
-            toast(format!("Connecting to internet code {code}..."));
-        });
-    }
-    {
-        let weak = ui.as_weak();
-        let handle = internet.clone();
-        let pending = Arc::clone(&pending_internet_offer);
-        let toast = show_toast.clone();
-        ui.on_internet_stop_clicked(move || {
-            handle.stop();
-            if let Ok(mut g) = pending.lock()
-                && g.take().is_some()
-                && let Some(ui) = weak.upgrade()
-            {
-                ui.set_pending_incoming(false);
-            }
-            if let Some(ui) = weak.upgrade() {
-                ui.set_internet_hosting(false);
-                ui.set_internet_connected(false);
-                ui.set_internet_code("----".into());
-                ui.set_internet_peer("".into());
-                ui.set_internet_path("".into());
-                ui.set_internet_status("Not connected".into());
-            }
-            toast("Stopped internet session".into());
-        });
-    }
-    {
-        let weak = ui.as_weak();
-        let toast = show_toast.clone();
-        ui.on_internet_copy_code_clicked(move || {
-            let Some(ui) = weak.upgrade() else { return };
-            let pin = ui.get_internet_code().to_string();
-            if pin.trim().is_empty() || pin == "----" {
-                toast("Host an internet code first".into());
-                return;
-            }
-            match arboard::Clipboard::new().and_then(|mut cb| cb.set_text(pin.clone())) {
-                Ok(()) => toast(format!("Copied internet code {pin}")),
-                Err(err) => toast(format!("Clipboard error: {err}")),
-            }
-        });
-    }
-    {
-        let weak = ui.as_weak();
-        let handle = internet.clone();
-        let sel = Arc::clone(&selected_paths);
-        let toast = show_toast.clone();
-        ui.on_send_internet_clicked(move || {
-            let Some(ui) = weak.upgrade() else { return };
-            let sources = sel.lock().map(|l| l.clone()).unwrap_or_default();
-            if sources.is_empty() {
-                toast("Select at least one file or folder first".into());
-                return;
-            }
-            if !ui.get_internet_connected() {
-                toast("Connect over the internet first".into());
-                return;
-            }
-            ui.set_active_screen(4);
-            handle.send_files(sources);
-        });
-    }
 
     // Start live QUIC + TLS 1.3 receiver & mDNS advertiser on background Tokio runtime.
     {
@@ -1075,7 +765,6 @@ fn main() -> Result<()> {
         let ctrls = Arc::clone(&controls_map);
         let rt_send = Arc::clone(&rt);
         let toast = show_toast.clone();
-        let net = internet.clone();
         ui.on_send_clicked(move || {
             let Some(ui) = weak.upgrade() else { return };
             let addr_str = ui.get_target_addr().to_string();
@@ -1086,13 +775,6 @@ fn main() -> Result<()> {
 
             if sources.is_empty() {
                 toast("Select at least one file or folder first".into());
-                return;
-            }
-            // When connected over the internet and no valid LAN address is
-            // filled in, the main Send button sends over WebRTC/TURN.
-            if ui.get_internet_connected() && addr_str.trim().parse::<SocketAddr>().is_err() {
-                ui.set_active_screen(4);
-                net.send_files(sources);
                 return;
             }
             let addr: SocketAddr = match addr_str.trim().parse() {
@@ -1195,9 +877,8 @@ fn main() -> Result<()> {
         let weak = ui.as_weak();
         let ctrls = Arc::clone(&controls_map);
         let toast = show_toast.clone();
-        let net = internet.clone();
         ui.on_transfer_action(move |id, action| {
-            let handled_lan = if let Ok(map) = ctrls.lock()
+            if let Ok(map) = ctrls.lock()
                 && let Some(ctrl) = map.get(id.as_str())
             {
                 match action.as_str() {
@@ -1254,69 +935,6 @@ fn main() -> Result<()> {
                     }
                     _ => {}
                 }
-                true
-            } else {
-                false
-            };
-            if handled_lan {
-                return;
-            }
-            // Not a LAN row: route to the internet (WebRTC) session.
-            let Some(act) = InternetAction::parse(action.as_str()) else {
-                return;
-            };
-            match act {
-                InternetAction::Pause => {
-                    net.action(id.clone(), act);
-                    if let Some(ui) = weak.upgrade() {
-                        let model = ui.get_transfers();
-                        for i in 0..model.row_count() {
-                            if let Some(mut row) = model.row_data(i)
-                                && row.id == id
-                            {
-                                row.state = "paused".into();
-                                row.state_label = "Paused".into();
-                                row.state_icon = "pause".into();
-                                row.speed_label = "Paused".into();
-                                row.eta_label = "—".into();
-                                model.set_row_data(i, row);
-                                break;
-                            }
-                        }
-                    }
-                    toast("Paused internet transfer".into());
-                }
-                InternetAction::Resume => {
-                    net.action(id.clone(), act);
-                    if let Some(ui) = weak.upgrade() {
-                        let model = ui.get_transfers();
-                        for i in 0..model.row_count() {
-                            if let Some(mut row) = model.row_data(i)
-                                && row.id == id
-                            {
-                                row.state = "transferring".into();
-                                row.state_label = "Transferring".into();
-                                row.state_icon = "send".into();
-                                row.speed_label = "Resuming…".into();
-                                model.set_row_data(i, row);
-                                break;
-                            }
-                        }
-                    }
-                    toast("Resumed internet transfer".into());
-                }
-                InternetAction::Cancel => {
-                    net.action(id.clone(), act);
-                    if let Some(ui) = weak.upgrade() {
-                        let model = ui.get_transfers();
-                        let kept: Vec<TransferItem> = (0..model.row_count())
-                            .filter_map(|i| model.row_data(i))
-                            .filter(|row| row.id != id)
-                            .collect();
-                        ui.set_transfers(ModelRc::from(Rc::new(VecModel::from(kept))));
-                    }
-                    toast("Cancelled internet transfer".into());
-                }
             }
         });
     }
@@ -1324,16 +942,7 @@ fn main() -> Result<()> {
     // Incoming Accept / Decline
     {
         let slot = Arc::clone(&pending_approval);
-        let net_offer = Arc::clone(&pending_internet_offer);
-        let net = internet.clone();
-        let toast = show_toast.clone();
         ui.on_accept_incoming_clicked(move || {
-            let offering = net_offer.lock().ok().and_then(|g| g.clone());
-            if let Some(id) = offering {
-                net.respond_offer(id, true);
-                toast("Accepting internet transfer…".into());
-                return;
-            }
             if let Ok(mut g) = slot.lock()
                 && let Some(tx) = g.take()
             {
@@ -1343,16 +952,7 @@ fn main() -> Result<()> {
     }
     {
         let slot = Arc::clone(&pending_approval);
-        let net_offer = Arc::clone(&pending_internet_offer);
-        let net = internet.clone();
-        let toast = show_toast.clone();
         ui.on_decline_incoming_clicked(move || {
-            let offering = net_offer.lock().ok().and_then(|g| g.clone());
-            if let Some(id) = offering {
-                net.respond_offer(id, false);
-                toast("Declined internet transfer".into());
-                return;
-            }
             if let Ok(mut g) = slot.lock()
                 && let Some(tx) = g.take()
             {
@@ -1703,17 +1303,11 @@ fn main() -> Result<()> {
     {
         let weak = ui.as_weak();
         let dest = Arc::clone(&dest_dir_state);
-        let conflict = Arc::clone(&conflict_atomic);
-        let net = internet.clone();
         ui.on_pick_dest_clicked(move || {
             if let Ok(Some(dir)) = platform::pick_folder() {
                 if let Ok(mut g) = dest.lock() {
                     *g = dir.clone();
                 }
-                let policy = conflict_from_index(
-                    conflict.load(std::sync::atomic::Ordering::SeqCst),
-                );
-                net.update_config(dir.clone(), policy);
                 if let Some(ui) = weak.upgrade() {
                     ui.set_dest_dir(dir.display().to_string().into());
                 }
@@ -1761,15 +1355,8 @@ fn main() -> Result<()> {
     }
     {
         let conflict = Arc::clone(&conflict_atomic);
-        let dest = Arc::clone(&dest_dir_state);
-        let net = internet.clone();
         ui.on_conflict_changed(move |idx| {
             conflict.store(idx, std::sync::atomic::Ordering::SeqCst);
-            let dest_dir = dest
-                .lock()
-                .map(|d| d.clone())
-                .unwrap_or_else(|_| platform::default_receive_dir());
-            net.update_config(dest_dir, conflict_from_index(idx));
         });
     }
     {
