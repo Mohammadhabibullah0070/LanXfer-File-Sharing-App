@@ -21,6 +21,7 @@ arboard = "3"
 blake3 = "1.8"
 bytes = "1"
 clap = { version = "4.6", features = ["derive"] }
+futures-util = "0.3"
 getrandom = "0.4"
 keyring = "4.2"
 mdns-sd = "0.23"
@@ -28,6 +29,7 @@ notify-rust = "4"
 qrcode = { version = "0.14", default-features = false }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
 rcgen = "0.14"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rfd = "0.18"
 rusqlite = { version = "0.44", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -40,8 +42,10 @@ subtle = "2"
 thiserror = "2.0"
 tokio = { version = "1.55", features = ["rt-multi-thread", "net", "fs", "io-util", "sync", "time", "macros", "signal"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-tungstenite = { version = "0.27", features = ["rustls-tls-webpki-roots"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+webrtc = "0.14"
 winresource = "0.1"
 zeroize = { version = "1", features = ["derive"] }
 

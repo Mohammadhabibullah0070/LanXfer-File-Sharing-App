@@ -57,7 +57,7 @@ pub fn bind_client(expected_fp: Option<[u8; 32]>) -> Result<Endpoint> {
     Ok(endpoint)
 }
 
-fn ensure_ring_provider() {
+pub(crate) fn ensure_ring_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 

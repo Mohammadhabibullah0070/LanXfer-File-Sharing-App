@@ -61,6 +61,15 @@ export component MainWindow inherits Window {
     in property <string> pending-incoming-summary: "";
     in property <string> incoming-status: "Listening for encrypted QUIC + TLS 1.3 transfers...";
 
+    // Internet (WebRTC / Cloudflare TURN relay) pairing
+    in property <string> internet-status: "Not connected";
+    in property <string> internet-code: "----";
+    in property <bool> internet-hosting: false;
+    in property <bool> internet-connected: false;
+    in property <string> internet-peer: "";
+    in property <string> internet-path: "";
+    in-out property <string> internet-code-input: "";
+
     // Live transfers & history (real SQLite + ProgressSnapshot)
     in property <[TransferItem]> transfers: [];
     in property <[HistoryRow]> history: [];
@@ -100,6 +109,11 @@ export component MainWindow inherits Window {
     callback conflict-changed(int /* policy index */);
     callback cycle-visibility();
     callback dismiss-toast();
+    callback internet-host-clicked();
+    callback internet-join-clicked(string /* 4-digit code */);
+    callback internet-stop-clicked();
+    callback internet-copy-code-clicked();
+    callback send-internet-clicked();
 
     VerticalLayout {
         x: 0px;
@@ -445,6 +459,38 @@ export component MainWindow inherits Window {
 
                     WarmCard {
                         VerticalLayout {
+                            padding: 14px; spacing: 8px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1; min-width: 0px; spacing: 2px;
+                                    Text { text: "Internet transfer"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; overflow: elide; }
+                                    Text {
+                                        text: root.internet-connected
+                                            ? "Connected to " + root.internet-peer + (root.internet-path != "" ? " • " + root.internet-path : "")
+                                            : root.internet-hosting
+                                                ? "Hosting code " + root.internet-code + " — waiting for the other device"
+                                                : "Works across networks with a 4-digit code.";
+                                        color: Tokens.text-muted; font-size: Tokens.font-small; wrap: word-wrap;
+                                    }
+                                }
+                                if root.internet-connected: PillButton {
+                                    compact: true; variant: "primary"; icon: "send";
+                                    label: root.is-compact ? "Send net" : "Send over internet";
+                                    clicked => { root.send-internet-clicked(); }
+                                }
+                                if !root.internet-connected: PillButton {
+                                    compact: true; icon: "qr";
+                                    label: root.is-compact ? "Connect" : "Internet pair";
+                                    clicked => { root.active-screen = 3; }
+                                }
+                            }
+                        }
+                    }
+
+                    WarmCard {
+                        VerticalLayout {
                             padding: 18px; spacing: 12px;
                             HorizontalLayout {
                                 alignment: space-between;
@@ -629,6 +675,72 @@ export component MainWindow inherits Window {
                                     PillButton {
                                         variant: "primary"; icon: "shield"; label: "Pair now";
                                         clicked => { root.pair-with-code-clicked(); }
+                                    }
+                                }
+                            }
+                        }
+
+                        WarmCard {
+                            VerticalLayout {
+                                padding: 18px; spacing: 12px;
+                                Text { text: "Across the internet"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
+                                Text {
+                                    text: "No Wi-Fi needed. Connect with a 4-digit code across Windows, Android, and the website /send page. Encrypted WebRTC with a free Cloudflare relay fallback.";
+                                    color: Tokens.text-secondary; font-size: Tokens.font-small; wrap: word-wrap;
+                                }
+                                Text { text: root.internet-status; color: Tokens.accent; font-size: Tokens.font-small; wrap: word-wrap; }
+                                if root.internet-connected: VerticalLayout {
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        StatusBadge { icon: "shield"; label: "Connected via internet"; tone: "success"; }
+                                    }
+                                    Text {
+                                        text: "Peer: " + root.internet-peer + (root.internet-path != "" ? " • " + root.internet-path : "");
+                                        color: Tokens.text-secondary; font-size: Tokens.font-small; wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        PillButton { compact: true; variant: "danger"; icon: "close"; label: "Disconnect"; clicked => { root.internet-stop-clicked(); } }
+                                    }
+                                }
+                                if root.internet-hosting && !root.internet-connected: VerticalLayout {
+                                    spacing: 10px;
+                                    Rectangle {
+                                        border-radius: Tokens.r-card;
+                                        background: Tokens.accent-soft;
+                                        border-width: 1.5px;
+                                        border-color: Tokens.accent;
+                                        VerticalLayout {
+                                            padding-top: 12px; padding-bottom: 12px; padding-left: 16px; padding-right: 16px;
+                                            spacing: 4px; alignment: center;
+                                            Text { text: "INTERNET CODE • ENTER ON THE OTHER DEVICE"; color: Tokens.text-secondary; font-size: 10px; font-weight: 700; horizontal-alignment: center; }
+                                            Text { text: root.internet-code; color: Tokens.accent; font-size: root.is-compact ? 34px : 38px; font-weight: 800; letter-spacing: 10px; horizontal-alignment: center; }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 10px; alignment: start;
+                                        PillButton { compact: true; icon: "file"; label: "Copy code"; clicked => { root.internet-copy-code-clicked(); } }
+                                        PillButton { compact: true; variant: "danger"; icon: "close"; label: "Stop hosting"; clicked => { root.internet-stop-clicked(); } }
+                                    }
+                                }
+                                if !root.internet-hosting && !root.internet-connected: VerticalLayout {
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        PillButton { compact: true; variant: "primary"; icon: "qr"; label: "Host internet code"; clicked => { root.internet-host-clicked(); } }
+                                    }
+                                    Text { text: "Or enter the other device's internet code:"; color: Tokens.text-secondary; font-size: Tokens.font-small; wrap: word-wrap; }
+                                    LineEdit {
+                                        text <=> root.internet-code-input;
+                                        placeholder-text: "4-digit internet code (e.g. 4829)";
+                                    }
+                                    HorizontalLayout {
+                                        alignment: end;
+                                        PillButton {
+                                            compact: true; variant: "primary"; icon: "send"; label: "Join over internet";
+                                            clicked => { root.internet-join-clicked(root.internet-code-input); }
+                                        }
                                     }
                                 }
                             }
