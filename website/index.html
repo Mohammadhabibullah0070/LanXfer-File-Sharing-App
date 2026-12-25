@@ -1,254 +1,350 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Bilvro — Fast, Private Local File Transfer</title>
-  <meta name="description" content="Send files and folders directly between your Windows PC and Android phone over Wi-Fi. No cloud, no accounts, no file-size limits." />
-  <link rel="stylesheet" href="styles.css" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230F766E'/%3E%3Cpath d='M16 26h26m-6-6 7 6-7 6M48 38H22m6-6-7 6 7 6' fill='none' stroke='%23fff' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bilvro — Fast, Private File Transfer for Windows, Android &amp; Browser</title>
+  <meta name="description" content="Send photos, videos, documents, and whole folders between Windows, Android, and any browser. Fast, encrypted, and free—no accounts or cloud uploads." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/png" href="favicon.png" />
+  <link rel="stylesheet" href="landing.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="container topbar-inner">
-      <a href="#" class="brand">
-        <span class="brand-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M5 9h12M13 5l4 4-4 4M19 15H7M11 11l-4 4 4 4" />
+  <header class="site-nav">
+    <div class="container nav-inner">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M7 10h14l-4-4" />
+            <path d="M17 14H3l4 4" />
           </svg>
         </span>
-        <span class="brand-text">
-          <strong>Bilvro</strong>
-          <small>Local &bull; Private</small>
-        </span>
+        <span>Bilvro</span>
       </a>
-      <button id="theme-toggle" class="pill-btn ghost" type="button" aria-label="Toggle light or dark theme">
-        <svg id="theme-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="4" />
-          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-        </svg>
-        <span id="theme-label">Light</span>
-      </button>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#features">Features</a>
+        <a href="#install">Downloads</a>
+        <a href="#faq">FAQ</a>
+        <a href="https://github.com/Mohammadhabibullah0070/bilvro" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="btn-nav-send" href="/send">Web Send</a>
+        <button class="theme-btn" id="theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle light/dark theme">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+        </button>
+      </div>
     </div>
   </header>
 
-  <main class="container">
+  <main>
     <!-- Hero -->
     <section class="hero">
-      <span class="badge">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 3l7 4v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V7l7-4z" />
-          <path d="M9.5 12l2 2 3.5-4" />
-        </svg>
-        No cloud &bull; No accounts &bull; Encrypted with TLS 1.3
-      </span>
-      <h1>Send files between your devices&mdash;straight over Wi&#8209;Fi.</h1>
-      <p class="subtitle">
-        Bilvro moves photos, videos, documents, and whole folders directly between your Windows PC and Android phone. Fast, private, and free.
-      </p>
-
-      <div class="download-grid">
-        <a class="download-card primary-card" href="/send">
-          <span class="dl-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M5 9h12M13 5l4 4-4 4M19 15H7M11 11l-4 4 4 4" />
-            </svg>
-          </span>
-          <span class="dl-body">
-            <strong>Share in Browser (No Install)</strong>
-            <small>Scan QR or enter a 4&#8209;digit code &bull; Works on any device</small>
-          </span>
-          <span class="dl-arrow" aria-hidden="true">&rarr;</span>
-        </a>
-
-        <a class="download-card" href="https://github.com/Mohammadhabibullah0070/bilvro/releases/download/v0.1.0/Bilvro-windows-x64.zip" download>
-          <span class="dl-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="4" width="18" height="13" rx="2" />
-              <path d="M8 21h8M12 17v4" />
-            </svg>
-          </span>
-          <span class="dl-body">
-            <strong>Download for Windows</strong>
-            <small>Windows 10 / 11 (x64) &bull; Portable ZIP &bull; 19.4 MB</small>
-          </span>
-          <span class="dl-arrow" aria-hidden="true">&darr;</span>
-        </a>
-
-        <a class="download-card" href="https://github.com/Mohammadhabibullah0070/bilvro/releases/download/v0.1.0/Bilvro-android-arm64.apk" download>
-          <span class="dl-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="6" y="2" width="12" height="20" rx="3" />
-              <path d="M11 18h2" />
-            </svg>
-          </span>
-          <span class="dl-body">
-            <strong>Download for Android</strong>
-            <small>Android 8+ (arm64-v8a) &bull; APK &bull; 61.5 MB</small>
-          </span>
-          <span class="dl-arrow" aria-hidden="true">&darr;</span>
-        </a>
-      </div>
-
-      <p class="hero-note">
-        Version <strong>0.1.0</strong> &bull;
-        <a href="https://github.com/Mohammadhabibullah0070/bilvro/releases/tag/v0.1.0" target="_blank" rel="noopener">View release on GitHub</a>
-        &bull;
-        <a href="https://github.com/Mohammadhabibullah0070/bilvro" target="_blank" rel="noopener">Source code</a>
-      </p>
-    </section>
-
-    <!-- How it works -->
-    <section class="section">
-      <h2>How it works in 3 simple steps</h2>
-      <div class="steps-grid">
-        <article class="card step-card">
-          <span class="step-num">1</span>
-          <h3>Open on both devices</h3>
-          <p>Install Bilvro on your PC and phone, and make sure both are connected to the same Wi&#8209;Fi network.</p>
-        </article>
-        <article class="card step-card">
-          <span class="step-num">2</span>
-          <h3>Pick files or a folder</h3>
-          <p>Choose any file type&mdash;<code>.zip</code>, <code>.mp4</code>, <code>.mkv</code>, <code>.png</code>, <code>.jpeg</code>, or nested folders. Tap <strong>Send</strong> next to your other device.</p>
-        </article>
-        <article class="card step-card">
-          <span class="step-num">3</span>
-          <h3>Tap Accept</h3>
-          <p>Approve the transfer on the receiving device. Both sides stay in sync&mdash;pause, resume, or cancel from either screen.</p>
-        </article>
-      </div>
-    </section>
-
-    <!-- Pairing callout -->
-    <section class="section">
-      <div class="card pair-banner">
+      <div class="container hero-grid">
         <div>
-          <span class="badge small">Easy Pairing</span>
-          <h2>Pair once with a 4&#8209;digit code or QR scan</h2>
-          <p>Generate a 10&#8209;minute code on either device. Scan the QR code with your Android camera, or just type the 4 digits&mdash;no IP address needed.</p>
+          <div class="hero-eyebrow">
+            <span class="live-dot" aria-hidden="true"></span>
+            <span>Free &amp; open source &bull; v0.1.0</span>
+          </div>
+          <h1>Move files directly between your devices.</h1>
+          <p class="hero-lead">
+            Send photos, full-length videos, and whole folders between Windows, Android, and any browser. No accounts, no ads, and no cloud uploads.
+          </p>
+
+          <div class="cta-group" id="downloads">
+            <a class="btn btn-primary" href="https://github.com/Mohammadhabibullah0070/bilvro/releases/download/v0.1.0/Bilvro-windows-x64.zip" download>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M3 5.5L10.5 4.4v7.1H3V5.5zm0 13L10.5 19.6v-7.1H3v6zm8.6-14.3L21 2.9v8.6h-9.4V4.2zm0 15.6L21 21.1v-8.6h-9.4v7.3z" />
+              </svg>
+              <span>Download for Windows</span>
+            </a>
+            <a class="btn btn-secondary" href="https://github.com/Mohammadhabibullah0070/bilvro/releases/download/v0.1.0/Bilvro-android-arm64.apk" download>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M17.6 9.48l1.84-3.18a.65.65 0 1 0-1.12-.65l-1.88 3.24a11.43 11.43 0 0 0-8.88 0L5.68 5.65a.65.65 0 1 0-1.12.65l1.84 3.18A10.17 10.17 0 0 0 2 18h20a10.17 10.17 0 0 0-4.4-8.52zM8.5 14.5a1 1 0 1 1 0-2 1 1 0 0 1 0 2zm7 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2z" />
+              </svg>
+              <span>Download for Android</span>
+            </a>
+            <a class="btn btn-quiet" href="/send">Open Web Send &rarr;</a>
+          </div>
+
+          <div class="cta-meta tabular">
+            <span>Windows ZIP: 19.4 MB</span>
+            <span>Android APK: 61.5 MB</span>
+            <a href="https://github.com/Mohammadhabibullah0070/bilvro/releases/tag/v0.1.0" target="_blank" rel="noopener">Release notes</a>
+          </div>
         </div>
-        <div class="pin-preview" aria-hidden="true">
-          <small>4-DIGIT CODE</small>
-          <strong>4 8 2 9</strong>
+
+        <!-- Pure HTML/CSS Bilvro App Preview -->
+        <div class="preview-wrap" aria-hidden="true">
+          <div class="app-window">
+            <div class="app-topbar">
+              <div class="window-dots"><span></span><span></span><span></span></div>
+              <span class="window-title">Bilvro</span>
+              <span class="vis-pill"><i></i>Everyone nearby</span>
+            </div>
+            <div class="app-body">
+              <div class="mock-label">Nearby devices (1)</div>
+              <div class="mock-peer">
+                <div class="mock-peer-left">
+                  <div class="mock-device-icon">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="6" y="2" width="12" height="20" rx="2.5" />
+                      <line x1="12" y1="18" x2="12.01" y2="18" />
+                    </svg>
+                  </div>
+                  <div>
+                    <div class="mock-peer-name">Poco X4 Pro</div>
+                    <div class="mock-peer-sub">
+                      <span>android</span>
+                      <span class="nearby-badge"><i></i>Nearby</span>
+                    </div>
+                  </div>
+                </div>
+                <span class="mock-send-btn">Send</span>
+              </div>
+
+              <div class="mock-label">Active transfer</div>
+              <div class="mock-transfer tabular">
+                <div class="mock-tx-head">
+                  <span class="mock-tx-title">2 items &rarr; Poco X4 Pro</span>
+                  <span class="mock-tx-meta">14.2 MiB/s &bull; 5m 4s left</span>
+                </div>
+                <div class="mock-bar"><span style="width: 44%"></span></div>
+                <div class="mock-file-list">
+                  <div class="mock-file">
+                    <div class="mock-file-row">
+                      <span>Vacation_4K.mp4</span>
+                      <span class="done-txt">Done &bull; 1.12 GiB</span>
+                    </div>
+                    <div class="mock-bar slim done"><span style="width: 100%"></span></div>
+                  </div>
+                  <div class="mock-file">
+                    <div class="mock-file-row">
+                      <span>Project_Backup.zip</span>
+                      <span class="active-txt">640 MiB / 2.40 GiB &bull; 1.76 GiB left</span>
+                    </div>
+                    <div class="mock-bar slim"><span style="width: 27%"></span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- File Sharing Limits -->
-    <section class="section" id="limits">
-      <h2>File sharing limits</h2>
-      <p class="section-sub">
-        Transparent, honest limits so you know what works best for your files.
-      </p>
-      <div class="card table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Method / Platform</th>
-              <th>Max File Size</th>
-              <th>Folders &amp; Resume</th>
-              <th>Best For</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><strong>Bilvro Native App</strong><br /><small>Windows (x64) &amp; Android (arm64)</small></td>
-              <td><strong class="accent-text">No arbitrary limit</strong><br /><small>64-bit offsets (supports up to 1 TB+; verified up to 4.1 GiB &amp; 2.2 GiB real movie over Wi&#8209;Fi)</small></td>
-              <td>Full nested &amp; empty folders, pause / resume / cancel, BLAKE3 verified</td>
-              <td>Large videos, backups, huge folders, offline Wi&#8209;Fi</td>
-            </tr>
-            <tr>
-              <td><strong>Desktop Browser</strong><br /><small>Chrome / Edge (<a href="/send">web mode</a>)</small></td>
-              <td>~10&ndash;50+ GB<br /><small>Depends on free disk space</small></td>
-              <td>No guaranteed resume across tab refresh or sleep</td>
-              <td>Quick shares without installing</td>
-            </tr>
-            <tr>
-              <td><strong>Desktop Browser</strong><br /><small>Firefox / Safari (<a href="/send">web mode</a>)</small></td>
-              <td>~1&ndash;4 GB<br /><small>Limited by browser RAM / IndexedDB</small></td>
-              <td>Single files / basic batch</td>
-              <td>Photos, PDFs, small clips</td>
-            </tr>
-            <tr>
-              <td><strong>Android Chrome</strong><br /><small>(<a href="/send">web mode</a>)</small></td>
-              <td>~500 MB &ndash; 2 GB<br /><small>Background tab limits</small></td>
-              <td>Screen must stay on</td>
-              <td>Quick phone shares</td>
-            </tr>
-            <tr>
-              <td><strong>iPhone / iPad Safari</strong><br /><small>(<a href="/send">web mode</a>)</small></td>
-              <td>~200 MB &ndash; 1 GB<br /><small>Strict iOS memory limits</small></td>
-              <td>Stops if tab sleeps or locks</td>
-              <td>Small photos &amp; documents</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="card note-box">
-        <strong>Good to know before sending huge files:</strong>
-        <ul>
-          <li><strong>All file types work</strong> &mdash; Bilvro sends raw bytes, so <code>.zip</code>, <code>.mp4</code>, <code>.mkv</code>, <code>.png</code>, <code>.jpeg</code>, <code>.pdf</code>, <code>.iso</code>, and anything else transfer unchanged.</li>
-          <li><strong>Drive format matters:</strong> Drives formatted as <strong>FAT32</strong> cannot hold any single file larger than <strong>4 GB</strong>. Use <strong>NTFS</strong>, <strong>exFAT</strong>, <strong>ext4</strong>, or <strong>APFS</strong> for larger files.</li>
-          <li><strong>Android outgoing space:</strong> When sending <em>from</em> Android, selected files are temporarily staged in app cache and automatically deleted when finished, so make sure your phone has enough free space. Sending <em>from</em> Windows streams directly with zero copying.</li>
-        </ul>
+    <!-- 3-Way Mode Strip -->
+    <section class="mode-strip-section" aria-label="Transfer modes">
+      <div class="container">
+        <div class="mode-strip">
+          <div class="mode-item">
+            <span class="mode-tag">Fastest</span>
+            <h3>Same Wi-Fi (App)</h3>
+            <p>Direct local transfers with no internet required—best for big videos and entire folders.</p>
+          </div>
+          <div class="mode-item">
+            <span class="mode-tag">Anywhere</span>
+            <h3>Different Networks (4-digit code)</h3>
+            <p>Pair Windows &amp; Android across separate Wi-Fi or mobile data networks using a simple 4-digit code.</p>
+          </div>
+          <div class="mode-item">
+            <span class="mode-tag">Zero install</span>
+            <h3>Browser Only (/send)</h3>
+            <p>Works right in Safari, Chrome, or Edge—ideal for iPhone, Mac, or sending to a friend quickly.</p>
+          </div>
+        </div>
       </div>
     </section>
 
-    <!-- First-time install note -->
-    <section class="section">
-      <h2>First-time install tips</h2>
-      <div class="tips-grid">
-        <article class="card">
-          <h3>Windows</h3>
-          <ol>
-            <li>Unzip <code>Bilvro-windows-x64.zip</code> and double-click <code>lan-transfer-app.exe</code>.</li>
-            <li>If SmartScreen says <em>&ldquo;Windows protected your PC&rdquo;</em>, click <strong>More info &rarr; Run anyway</strong> (this build isn&rsquo;t code-signed yet).</li>
-            <li>When Windows Firewall asks, click <strong>Allow</strong> on Private networks so devices can find each other.</li>
-          </ol>
-        </article>
-        <article class="card">
-          <h3>Android</h3>
-          <ol>
-            <li>Tap <code>Bilvro-android-arm64.apk</code> to install.</li>
-            <li>If asked, turn on <strong>Allow from this source</strong> and tap <strong>Install</strong>.</li>
-            <li>Open Bilvro and allow the Wi&#8209;Fi / notification permissions. To save into your public Downloads folder, tap <strong>More &rarr; Change</strong> under <em>Save to</em>.</li>
-          </ol>
-        </article>
+    <!-- Editorial Bento Features -->
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-head">
+          <h2>Built for real files, not tiny attachments.</h2>
+          <p>Everything you need to move files reliably without fighting cables, cloud limits, or logins.</p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="bento-card wide">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+              </svg>
+            </div>
+            <h3>Any file type &amp; intact folder trees</h3>
+            <p>Send raw bytes—<code>.mkv</code>, <code>.mp4</code>, <code>.zip</code>, photos, PDFs, or nested project folders with empty subfolders preserved exactly as they are.</p>
+          </article>
+
+          <article class="bento-card med">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              </svg>
+            </div>
+            <h3>Encrypted &amp; private</h3>
+            <p>Direct peer-to-peer encryption between your devices. Every incoming transfer waits for your approval first.</p>
+          </article>
+
+          <article class="bento-card med">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                <path d="M3 3v5h5" />
+              </svg>
+            </div>
+            <h3>Pause, Resume &amp; Retry</h3>
+            <p>Wi-Fi hiccupped mid-transfer? Reconnect and tap Retry / Resume—already-verified chunks don&rsquo;t need to be sent again.</p>
+          </article>
+
+          <article class="bento-card wide">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="20" x2="18" y2="10" />
+                <line x1="12" y1="20" x2="12" y2="4" />
+                <line x1="6" y1="20" x2="6" y2="14" />
+              </svg>
+            </div>
+            <h3>Live per-file progress &amp; clear ETAs</h3>
+            <p>See every file in a multi-file batch with its own progress bar, remaining size, and clean minutes/hours time estimates on both sender and receiver.</p>
+          </article>
+
+          <article class="bento-card half">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="18" cy="5" r="3" />
+                <circle cx="6" cy="12" r="3" />
+                <circle cx="18" cy="19" r="3" />
+                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+              </svg>
+            </div>
+            <h3>Android Share Sheet</h3>
+            <p>Pick photos or videos in your Gallery or File Manager and tap <strong>Share &rarr; Bilvro</strong> to send straight away.</p>
+          </article>
+
+          <article class="bento-card half">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+              </svg>
+            </div>
+            <h3>Clipboard text &amp; links</h3>
+            <p>Send copied text or URLs directly with one tap—no need to create a file or message yourself on another app.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Install & Tips -->
+    <section class="section" id="install">
+      <div class="container">
+        <div class="section-head">
+          <h2>Ready in under a minute.</h2>
+          <p>Download the app for your device, or skip installation entirely with Web Send.</p>
+        </div>
+
+        <div class="install-grid">
+          <div class="install-card">
+            <div class="install-head">
+              <h3>Windows</h3>
+              <span class="size-pill tabular">19.4 MB &bull; ZIP</span>
+            </div>
+            <ol class="install-steps">
+              <li>Download and unzip <code>Bilvro-windows-x64.zip</code>.</li>
+              <li>Double-click <code>lan-transfer-app.exe</code> to launch.</li>
+              <li>If SmartScreen appears, click <strong>More info &rarr; Run anyway</strong> (this release isn&rsquo;t code-signed yet).</li>
+            </ol>
+            <a class="btn btn-primary" href="https://github.com/Mohammadhabibullah0070/bilvro/releases/download/v0.1.0/Bilvro-windows-x64.zip" download>
+              Download Bilvro-windows-x64.zip
+            </a>
+          </div>
+
+          <div class="install-card">
+            <div class="install-head">
+              <h3>Android</h3>
+              <span class="size-pill tabular">61.5 MB &bull; APK</span>
+            </div>
+            <ol class="install-steps">
+              <li>Download and tap <code>Bilvro-android-arm64.apk</code> to install.</li>
+              <li>Enable <strong>Allow from this source</strong> if Android asks.</li>
+              <li>Open Bilvro, allow permissions, and pick your folder under <strong>More &rarr; Save to &rarr; Change</strong>.</li>
+            </ol>
+            <a class="btn btn-secondary" href="https://github.com/Mohammadhabibullah0070/bilvro/releases/download/v0.1.0/Bilvro-android-arm64.apk" download>
+              Download Bilvro-android-arm64.apk
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="section" id="faq">
+      <div class="container">
+        <div class="section-head">
+          <h2>Common questions</h2>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item">
+            <summary>Is Bilvro really free?</summary>
+            <div class="faq-body">Yes—free to download and use, with no ads, subscriptions, or accounts.</div>
+          </details>
+          <details class="faq-item">
+            <summary>Does it work on iPhone or Mac?</summary>
+            <div class="faq-body">Yes. Open <a href="/send">bilvro.vercel.app/send</a> in Safari, Chrome, or Edge to send and receive files directly with Windows or Android.</div>
+          </details>
+          <details class="faq-item">
+            <summary>Do both devices need to be on the same Wi-Fi?</summary>
+            <div class="faq-body">No. Same Wi-Fi is the fastest option, and for different networks (like Wi-Fi to mobile data) just open <strong>Pair &rarr; Internet pair</strong> and connect with a 4-digit code.</div>
+          </details>
+          <details class="faq-item">
+            <summary>What happens if a file already exists on the receiver?</summary>
+            <div class="faq-body">By default Bilvro keeps both files safely (renaming the new copy to <code>(1)</code>). You can switch to <em>Skip</em>, <em>Replace</em>, or <em>Ask</em> anytime in Settings.</div>
+          </details>
+          <details class="faq-item">
+            <summary>What if Wi-Fi disconnects during a big transfer?</summary>
+            <div class="faq-body">Once both devices are back online, tap <strong>Retry / Resume</strong> on the transfer card. Already-verified chunks are skipped automatically.</div>
+          </details>
+        </div>
       </div>
     </section>
   </main>
 
-  <footer class="footer">
+  <footer class="site-footer">
     <div class="container footer-inner">
-      <span>Bilvro &bull; Built with Rust &amp; Slint &bull; Dual-licensed MIT / Apache-2.0</span>
-      <span>
+      <span><strong>Bilvro</strong> &bull; Built with Rust &amp; Slint &bull; MIT / Apache-2.0</span>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="/send">Web Send</a>
         <a href="https://github.com/Mohammadhabibullah0070/bilvro" target="_blank" rel="noopener">GitHub</a>
-        &bull;
-        <a href="https://github.com/Mohammadhabibullah0070/bilvro/releases" target="_blank" rel="noopener">Releases</a>
-      </span>
+        <a href="https://github.com/Mohammadhabibullah0070/bilvro/releases/tag/v0.1.0" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/Mohammadhabibullah0070/bilvro/issues" target="_blank" rel="noopener">Issues</a>
+      </nav>
     </div>
   </footer>
 
   <script>
-    const html = document.documentElement;
-    const btn = document.getElementById("theme-toggle");
-    const label = document.getElementById("theme-label");
-    const saved = localStorage.getItem("lanxfer-theme");
-    if (saved === "light" || saved === "dark") {
-      html.setAttribute("data-theme", saved);
-    }
-    function syncLabel() {
-      const dark = html.getAttribute("data-theme") === "dark";
-      label.textContent = dark ? "Light" : "Dark";
-    }
-    syncLabel();
-    btn.addEventListener("click", () => {
-      const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
-      html.setAttribute("data-theme", next);
-      localStorage.setItem("lanxfer-theme", next);
-      syncLabel();
-    });
+    (() => {
+      const html = document.documentElement;
+      const saved = localStorage.getItem("lanxfer-theme");
+      if (saved === "light" || saved === "dark") {
+        html.setAttribute("data-theme", saved);
+      }
+      const btn = document.getElementById("theme-toggle");
+      if (btn) {
+        btn.addEventListener("click", () => {
+          const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+          html.setAttribute("data-theme", next);
+          localStorage.setItem("lanxfer-theme", next);
+        });
+      }
+    })();
   </script>
 </body>
 </html>
