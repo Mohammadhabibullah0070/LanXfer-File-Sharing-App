@@ -1,120 +1,148 @@
+<div align="center">
+
+<img src="apps/app/assets/lanxfer.png" alt="Bilvro logo" width="84" height="84" />
+
 # Bilvro
 
-A fast, private LAN file transfer app built in Rust and Slint. Send files and folders straight between devices on the same Wi-Fi or Ethernet network—no cloud, no accounts, no relay servers.
+**Fast, private file sharing between your Windows PC, Android phone, and browser.**
 
-## What it does
+No accounts. No ads. No cloud uploads. Just pick a file and send.
 
-- **Direct encrypted transfers.** Everything runs over QUIC + TLS 1.3 (`quinn` / `rustls`) with a framed TCP+TLS fallback in the shared engine. Every chunk and every completed file is checked with BLAKE3.
-- **No internet required.** Devices find each other locally over mDNS (`mdns-sd`), or you can type an `IP:port` directly.
-- **Handles real folders and large files.** Streams in bounded chunks to `.part` files, saves verified chunk checkpoints in SQLite, preserves nested and empty directories, and renames atomically once complete.
-- **Both sides stay in sync.** Pause, resume, or cancel from either the sender or the receiver and both screens update together.
-- **Explicit approval & pairing.** Incoming transfers ask before saving. You can also pair devices with a 10-minute QR code or 4-digit code (scan, copy, or type it manually), pin their TLS 1.3 fingerprint, and revoke trusted devices anytime.
-- **Conflict policies.** Choose *Ask*, *Keep Both*, *Skip Existing*, or *Replace Existing* right from Settings—updates the receiver live.
-- **Android storage done properly.** Uses Android's Storage Access Framework for picking files/folders and choosing a persistent custom save folder so received files show up in Files and Gallery.
+[![Version](https://img.shields.io/badge/version-v0.1.0-0f766e?style=flat-square)](https://github.com/Mohammadhabibullah0070/bilvro/releases/tag/v0.1.0)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Android%20%7C%20Browser-2563eb?style=flat-square)](https://bilvro.vercel.app/)
+[![Price](https://img.shields.io/badge/price-Free-15803d?style=flat-square)](https://github.com/Mohammadhabibullah0070/bilvro/releases/tag/v0.1.0)
+[![Account](https://img.shields.io/badge/account-Not%20required-64748b?style=flat-square)](https://bilvro.vercel.app/)
+[![Privacy](https://img.shields.io/badge/transfer-Encrypted%20P2P-0f766e?style=flat-square)](#faq)
 
-## Platform status
+<br />
 
-| Platform | Status | Notes |
-| --- | --- | --- |
-| **Windows (x64)** | Working & tested | Release `.exe`, drag-and-drop, Credential Manager (DPAPI), toast notifications, zip packaging |
-| **Android (arm64-v8a)** | Working & tested | Tested on physical Xiaomi hardware; real two-way Wi-Fi transfers with Windows |
-| **macOS (arm64)** | CI build configured | Built on GitHub Actions `macos-latest` (unsigned `.dmg`) |
-| **iOS** | Compile check in CI | `transfer-core` and `platform` checked for device & simulator targets |
-| **Linux** | Not yet tested | Core crate targets Linux; desktop packaging not verified yet |
+| Windows (64-bit) | Android (arm64) | No Install Needed |
+| :---: | :---: | :---: |
+| [**Download ZIP (19.4 MB)**](https://github.com/Mohammadhabibullah0070/bilvro/releases/download/v0.1.0/Bilvro-windows-x64.zip)<br /><sub>Windows 10 / 11 • Portable</sub> | [**Download APK (61.5 MB)**](https://github.com/Mohammadhabibullah0070/bilvro/releases/download/v0.1.0/Bilvro-android-arm64.apk)<br /><sub>Android 8+ • arm64-v8a</sub> | [**Open Web Send**](https://bilvro.vercel.app/send)<br /><sub>Works on any device & browser</sub> |
 
-## Layout
+[Website](https://bilvro.vercel.app/) • [All Releases](https://github.com/Mohammadhabibullah0070/bilvro/releases/tag/v0.1.0) • [Report an Issue](https://github.com/Mohammadhabibullah0070/bilvro/issues)
 
-```text
-Cargo.toml                 Workspace root (MSRV 1.95)
-crates/
-  transfer-core/           Protocol, QUIC/TCP+TLS transports, mDNS, pairing, SQLite store, streaming engine
-  platform/                Data dirs, device identity, Credential Manager, desktop dialogs & notifications
-  transfer-cli/            Headless CLI for testing, discovery checks, and benchmarks
-apps/
-  app/                     Desktop GUI (Slint) — also hosts the shared UI under apps/app/ui/
-  android/                 Android cdylib + Gradle wrapper (reuses the same Slint UI)
-scripts/                   Windows packaging, WiX spec, and Android build script
-.github/workflows/ci.yml   CI builds for Windows, macOS/iOS, and Android
-```
+</div>
 
-## Build & run
+---
 
-Requires Rust `1.95+` (needed by `slint 1.19`).
+## Which option should I use?
 
-### Windows
+| Option | Best for | Needs same Wi-Fi? | Works on |
+| :--- | :--- | :---: | :--- |
+| **Same Wi-Fi (App)** | Huge videos, whole folders, fastest speeds | Yes | Windows & Android |
+| **Different Networks (App)** | Sending across Wi-Fi & mobile data with a 4-digit code | No | Windows & Android |
+| **Browser Only (`/send`)** | Quick sharing with zero installation | No | Windows, Android, iPhone & Mac |
 
+---
+
+## What Bilvro does
+
+- **Any file, any size** — photos, videos, `.mkv`, `.zip`, PDFs, and whole folders stay intact and untouched.
+- **Same Wi-Fi or anywhere** — send locally at full Wi-Fi speed with no internet, or across different networks using a 4-digit code.
+- **Live progress you can actually read** — per-file progress bars, clear time remaining (`s` / `m` / `h`), and one-tap **Pause / Resume / Cancel**.
+- **Built for real-life interruptions** — if Wi-Fi drops, just reconnect and tap **Retry / Resume** without starting from scratch.
+- **Everyday conveniences** — share directly from Android Gallery (`Share → Bilvro`), send copied text or links in one tap, and set a custom device name.
+- **Private by design** — transfers are encrypted directly between devices with no accounts, no tracking, and no cloud storage.
+
+---
+
+## Quick start (3 simple steps)
+
+### Option A — Same Wi-Fi (fastest)
+1. Open **Bilvro** on both your Windows PC and Android phone (connected to the same Wi-Fi).
+2. On **Home**, tap the other device when it appears.
+3. Add your files or folders, click **Send encrypted**, and tap **Accept** on the other device.
+
+### Option B — Different networks (4-digit code)
+1. Open **Pair → Internet pair (across networks)** on both devices.
+2. On one device, tap **Host internet code** to get a 4-digit code.
+3. Enter that code on the other device, tap **Join over internet**, then go to **Send** and share your files.
+
+### Option C — No install (browser)
+1. Open **[bilvro.vercel.app/send](https://bilvro.vercel.app/send)** in any browser (works on iPhone, Mac, Windows, and Android).
+2. Share the 4-digit code shown on screen with the other person (in another browser or inside the Bilvro app).
+3. Drop your files in and accept the transfer.
+
+---
+
+## How to install
+
+### Windows (`Bilvro-windows-x64.zip`)
+1. Download **[Bilvro-windows-x64.zip](https://github.com/Mohammadhabibullah0070/bilvro/releases/download/v0.1.0/Bilvro-windows-x64.zip)** (19.4 MB).
+2. Right-click the ZIP → **Extract All…**, then double-click `lan-transfer-app.exe`.
+3. If Windows SmartScreen shows *"Windows protected your PC"*, click **More info → Run anyway** (this release isn't code-signed yet).
+
+### Android (`Bilvro-android-arm64.apk`)
+1. Download **[Bilvro-android-arm64.apk](https://github.com/Mohammadhabibullah0070/bilvro/releases/download/v0.1.0/Bilvro-android-arm64.apk)** (61.5 MB).
+2. Tap the downloaded APK to install. If prompted, enable **Allow from this source**.
+3. Open **Bilvro** and allow the Wi-Fi / notification permissions. To pick where received files go, open **More → Save to → Change**.
+
+---
+
+## FAQ
+
+**Is Bilvro really free?**  
+Yes. There are no ads, subscriptions, or hidden limits.
+
+**Do I need an account or login?**  
+No. Just open the app (or `/send` in a browser) and start sending.
+
+**Does it work on iPhone or Mac?**  
+Yes — use **[bilvro.vercel.app/send](https://bilvro.vercel.app/send)** in Safari, Chrome, or any modern browser to send and receive files with Windows or Android devices.
+
+**What happens if a file already exists on the receiving device?**  
+By default, Bilvro keeps both files safely (adding `(1)` to the new file name). You can change this anytime in **Settings → Conflict policy** (*Keep Both*, *Skip Existing*, *Replace Existing*, or *Ask*).
+
+**What if Wi-Fi drops during a big transfer?**  
+Wait until both devices reconnect, then tap **Retry / Resume** on the transfer card. Already-verified chunks don't have to be sent again.
+
+---
+
+## Support & feedback
+
+If Bilvro helped you move files quickly, consider giving this repo a **star** ⭐ — it helps others find it.  
+Found a bug or have a feature idea? Open a [GitHub Issue](https://github.com/Mohammadhabibullah0070/bilvro/issues).
+
+---
+
+<details>
+<summary><strong>For developers: architecture, security & building from source</strong></summary>
+
+<br />
+
+### Architecture
+- **`crates/transfer-core`** — Shared Rust transfer engine: QUIC + TLS 1.3 LAN transport (`quinn` / `rustls`), framed TCP+TLS fallback, mDNS discovery (`mdns-sd`), SPAKE2 / QR pairing, chunked streaming with SQLite checkpoints, per-chunk & full-file BLAKE3 verification, and cross-network WebRTC/PeerJS/TURN support (`internet.rs`).
+- **`crates/platform`** — OS integration (file pickers, notifications, Credential Manager / DPAPI key storage on Windows).
+- **`crates/transfer-cli`** — Command-line client.
+- **`apps/app`** — Native desktop app (Rust + Slint UI).
+- **`apps/android`** — Native Android app (Rust + `cargo-ndk` + Slint `NativeActivity` + minimal Kotlin shim for SAF, Share Sheet, camera QR scanner, and foreground service).
+- **`website`** — Static landing page and zero-install WebRTC `/send` client (hosted on Vercel).
+- **`turn-worker`** — Cloudflare Worker issuing short-lived Cloudflare Realtime TURN credentials (secrets live only in Worker env).
+
+### Local testing & builds
 ```powershell
-cargo build --release -p lan-transfer-app -p transfer-cli
-.\target\release\lan-transfer-app.exe
-```
+# Run core unit & integration tests
+cargo test -p transfer-core
 
-To create a portable zip in `dist/`:
-
-```powershell
+# Build & package Windows release (dist/lanxfer-windows-x64.zip)
 powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1
-```
 
-### Android
-
-Requires JDK 17, Android SDK (API 36), **NDK r30 (`30.0.16248370`)**, Gradle 8.10.2, and `cargo-ndk`:
-
-```powershell
-rustup target add aarch64-linux-android
-cargo install cargo-ndk --locked
+# Build Android native library (.so) and APK (requires Android SDK, NDK, JDK 17, Gradle)
 powershell -ExecutionPolicy Bypass -File scripts/build-android.ps1
 ```
 
-The APK ends up at `apps/android/android/app/build/outputs/apk/debug/app-debug.apk`.
+### Key security notes
+- Local transfers use TLS 1.3 with device Ed25519 certificates and BLAKE3 verification on every chunk and completed file.
+- Cross-network transfers use WebRTC DTLS encryption end-to-end (including when relayed through TURN).
+- Incoming transfers always require explicit approval before writing any files.
 
-### CLI quick checks
+</details>
 
-```powershell
-cargo run -p transfer-cli -- identity
-cargo run -p transfer-cli -- discover
-cargo run --release -p transfer-cli -- selftest --size-mb 32
-cargo run --release -p transfer-cli -- bench --size-mb 64
-```
+---
 
-### Tests
+<div align="center">
 
-```powershell
-cargo test --workspace
-```
+Dual-licensed under **MIT / Apache-2.0** • [Releases](https://github.com/Mohammadhabibullah0070/bilvro/releases/tag/v0.1.0) • [Issues](https://github.com/Mohammadhabibullah0070/bilvro/issues) • [Website](https://bilvro.vercel.app/)
 
-All 30 workspace tests pass (unit tests, resume/corruption checks, paginated manifests, path-safety/conflict checks, security/pairing tests, and 4-way sender/receiver pause-resume QUIC tests). The 10,000 small-file stress test is marked `#[ignore]` so normal runs stay fast—run it with `cargo test --release -- --ignored`.
-
-## Pairing two devices
-
-1. Open **Pair** on device A and tap **Generate**. A QR code and a 4-digit code are created and stay valid for **10 minutes**.
-2. On device B, scan the QR code with the in-app scanner (or phone camera), or type the 4-digit code manually. You can also copy the code on device A and paste it on device B.
-3. Both devices verify the TLS 1.3 fingerprint and save each other under **Settings → Trusted devices**.
-
-## Browser version (`/send`)
-
-The static web app in `website/` (deployed at `/send`) offers the same pairing and transfer flow in the browser:
-
-- Pair with the 4-digit code or QR link; both tabs must stay open and both devices need internet access for signaling.
-- Transfers use WebRTC data channels (DTLS-encrypted end to end) with streaming BLAKE3 verification.
-- STUN discovers a direct path on the local network. If a direct connection is blocked (different networks, cellular/CGNAT, guest Wi-Fi, or iOS restrictions), the page falls back to TURN relays. Relayed connections use short-lived Cloudflare Realtime TURN credentials issued by the Worker in `turn-worker/` (free tier: 1,000 GB/month, then $0.05/GB); the public TURN relays remain as a fallback if the Worker is unreachable. Direct connections never use a relay.
-- **Save location:** Settings → Save folder lets Chromium browsers choose a destination folder (remembered across reloads). Without a custom folder, Chromium asks where to save each file on Accept. Browsers without the File System Access API (iOS Safari, Firefox) save to Downloads and offer a **Save to…** share-sheet button on completed files.
-
-### Cloudflare TURN relay (`turn-worker/`)
-
-The Worker in `turn-worker/` issues short-lived Cloudflare Realtime TURN credentials to the web client without exposing the TURN key to the browser. It is deployed at `https://lanxfer-turn.adobe-webdev2000.workers.dev/turn-credentials` and only allows the production site and localhost origins.
-
-- One-time setup: create a TURN app in **Cloudflare Dashboard → Realtime → TURN Server**, then run from `turn-worker/`:
-  - `npx wrangler deploy`
-  - `npx wrangler secret put TURN_KEY_ID`
-  - `npx wrangler secret put TURN_KEY_API_TOKEN`
-- If you deploy under a different workers.dev subdomain, update `TURN_CREDENTIALS_URL` in `website/send.js`.
-
-## Known limitations
-
-- Android identity key currently lives in app-private storage (`allowBackup="false"`) rather than hardware-backed Keystore.
-- Windows `.msi` requires WiX Toolset v4+ (`scripts/lanxfer.wxs` is included); Android builds are currently debug-signed APKs.
-- macOS/iOS builds from CI are unsigned; real iPhone Bonjour and background behavior still need testing on physical Apple hardware.
-- `rustls 0.23` currently uses `ring`, which emits upstream deprecation warnings about post-quantum support.
-
-## License
-
-Dual-licensed under [MIT](https://opensource.org/licenses/MIT) or [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0).
+</div>
