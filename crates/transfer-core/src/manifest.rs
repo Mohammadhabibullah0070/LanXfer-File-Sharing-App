@@ -64,8 +64,10 @@ pub fn scan_sources(
     let mut stats = ScanStats::default();
     let mut next_id: u64 = 1;
     let mut seen_lower: HashSet<String> = HashSet::new();
+    let mut seen_abs: HashSet<PathBuf> = HashSet::new();
 
     for src in sources {
+        let abs_key = normalize_abs_key(src);
         let meta = std::fs::symlink_metadata(src)?;
         if meta.file_type().is_symlink() && !config.follow_symlinks {
             stats.skipped_symlinks += 1;
@@ -80,6 +82,9 @@ pub fn scan_sources(
         validate_component(base_str)?;
 
         if meta.is_file() {
+            if !seen_abs.insert(abs_key) {
+                continue;
+            }
             let rel = vec![base_str.to_owned()];
             check_and_insert_collision(&mut seen_lower, &rel)?;
             check_entry_limit(stats.total_entries + 1, config.max_total_entries)?;
@@ -152,6 +157,9 @@ pub fn scan_sources(
                     if cmeta.is_dir() {
                         queue.push_back(child);
                     } else if cmeta.is_file() {
+                        if !seen_abs.insert(normalize_abs_key(&child)) {
+                            continue;
+                        }
                         let crel = child.strip_prefix(parent).map_err(|_| {
                             CoreError::InvalidPath(format!(
                                 "strip_prefix failed for {}",
@@ -201,6 +209,15 @@ fn check_entry_limit(count: u64, limit: u64) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+fn normalize_abs_key(path: &Path) -> PathBuf {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if cfg!(windows) {
+        PathBuf::from(resolved.to_string_lossy().to_lowercase())
+    } else {
+        resolved
+    }
 }
 
 fn check_and_insert_collision(seen_lower: &mut HashSet<String>, rel_parts: &[String]) -> Result<()> {

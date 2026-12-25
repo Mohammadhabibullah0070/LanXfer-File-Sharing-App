@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -10,6 +12,7 @@ use tokio::sync::mpsc;
 use transfer_core::config::{ConflictPolicy, EngineConfig};
 use transfer_core::discovery::{self, DiscoveredPeer};
 use transfer_core::identity::parse_fingerprint_hex;
+use transfer_core::internet::{InternetAction, InternetConfig, InternetEvent, InternetHandle};
 use transfer_core::pairing::{
     DEFAULT_PAIR_TTL_SECS, PairingToken, QrPairingOffer, handle_pair_after_request,
     send_pair_request_stream,
@@ -18,7 +21,7 @@ use transfer_core::progress::{ProgressSnapshot, TransferControl, TransferState};
 use transfer_core::protocol::{ControlMessage, read_frame_with_limit, write_frame};
 use transfer_core::store::TransferStore;
 use transfer_core::transfer::{recv_batch_after_offer_controlled, send_batch_quic};
-use transfer_core::transport::{bind_client, bind_server};
+use transfer_core::transport::{bind_client, bind_server_preferred};
 
 slint::include_modules!();
 
@@ -120,6 +123,28 @@ fn state_visuals(state: TransferState) -> (&'static str, &'static str, &'static 
     }
 }
 
+fn format_eta(secs: u64) -> String {
+    if secs >= 3600 {
+        let h = secs / 3600;
+        let m = (secs % 3600) / 60;
+        if m > 0 {
+            format!("{h}h {m}m left")
+        } else {
+            format!("{h}h left")
+        }
+    } else if secs >= 60 {
+        let m = secs / 60;
+        let s = secs % 60;
+        if s > 0 {
+            format!("{m}m {s}s left")
+        } else {
+            format!("{m}m left")
+        }
+    } else {
+        format!("{secs}s left")
+    }
+}
+
 fn update_transfer_model(
     ui: &MainWindow,
     snap: &ProgressSnapshot,
@@ -143,7 +168,7 @@ fn update_transfer_model(
     let mib_s = snap.bytes_per_sec / (1024.0 * 1024.0);
     let eta = snap
         .eta_seconds
-        .map(|s| format!("{s}s left"))
+        .map(format_eta)
         .unwrap_or_else(|| "—".into());
     let row = TransferItem {
         id: snap.transfer_id.clone().into(),
@@ -174,6 +199,42 @@ fn update_transfer_model(
         error_what: "".into(),
         error_next: "".into(),
         is_serious_error: false,
+        files: {
+            let file_rows: Vec<TransferFileItem> = snap
+                .files
+                .iter()
+                .map(|f| {
+                    let prog = if f.bytes_total > 0 {
+                        (f.bytes_done as f32 / f.bytes_total as f32).clamp(0.0, 1.0)
+                    } else if f.state == "done" || f.state == "skipped" {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    let meta = match f.state.as_str() {
+                        "done" => format!("Done • {}", format_bytes(f.bytes_total)),
+                        "skipped" => format!("Skipped • {}", format_bytes(f.bytes_total)),
+                        "active" => {
+                            let left = f.bytes_total.saturating_sub(f.bytes_done);
+                            format!(
+                                "{} / {} • {} left",
+                                format_bytes(f.bytes_done),
+                                format_bytes(f.bytes_total),
+                                format_bytes(left)
+                            )
+                        }
+                        _ => format!("Queued • {}", format_bytes(f.bytes_total)),
+                    };
+                    TransferFileItem {
+                        name: f.name.clone().into(),
+                        meta: meta.into(),
+                        state: f.state.clone().into(),
+                        progress: prog,
+                    }
+                })
+                .collect();
+            ModelRc::from(Rc::new(VecModel::from(file_rows)))
+        },
     };
 
     let model = ui.get_transfers();
@@ -198,6 +259,62 @@ fn update_transfer_model(
         .collect();
     rows.insert(0, row);
     ui.set_transfers(ModelRc::from(Rc::new(VecModel::from(rows))));
+}
+
+/// Surface a sender-side failure in both the transfer list and the toast so the
+/// UI never stays stuck on "Sending..." with no feedback.
+fn report_send_failure(
+    weak: &slint::Weak<MainWindow>,
+    tx_id: &str,
+    title: &str,
+    peer_label: &str,
+    message: &str,
+) {
+    let weak = weak.clone();
+    let tx_id = tx_id.to_owned();
+    let title = title.to_owned();
+    let peer = if peer_label.trim().is_empty() {
+        "Recipient".to_owned()
+    } else {
+        peer_label.to_owned()
+    };
+    let message = message.to_owned();
+    let toast_msg = message.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let snap = ProgressSnapshot {
+            transfer_id: tx_id,
+            state: TransferState::Failed,
+            current_file: message.clone(),
+            files_done: 0,
+            files_total: 0,
+            bytes_done: 0,
+            bytes_total: 0,
+            bytes_per_sec: 0.0,
+            eta_seconds: None,
+            files: Vec::new(),
+        };
+        update_transfer_model(&ui, &snap, &title, &peer, false);
+        ui.set_toast_text(toast_msg.into());
+    });
+}
+
+fn path_dedup_key(path: &std::path::Path) -> String {
+    let s = path.to_string_lossy();
+    if cfg!(windows) {
+        s.replace('/', "\\").to_lowercase()
+    } else {
+        s.into_owned()
+    }
+}
+
+fn push_unique_path(list: &mut Vec<PathBuf>, path: PathBuf) -> bool {
+    let key = path_dedup_key(&path);
+    if list.iter().any(|existing| path_dedup_key(existing) == key) {
+        return false;
+    }
+    list.push(path);
+    true
 }
 
 fn rebuild_selected_files_ui(ui: &MainWindow, list: &[PathBuf]) {
@@ -228,6 +345,112 @@ fn rebuild_selected_files_ui(ui: &MainWindow, list: &[PathBuf]) {
     ui.set_selected_files(ModelRc::from(Rc::new(VecModel::from(rows))));
 }
 
+fn sanitize_device_name(raw: &str) -> String {
+    raw.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(48)
+        .collect()
+}
+
+fn load_device_name(data_dir: &std::path::Path, fallback: &str) -> String {
+    let path = data_dir.join("device_name.txt");
+    if let Ok(raw) = std::fs::read_to_string(path) {
+        let cleaned = sanitize_device_name(&raw);
+        if !cleaned.is_empty() {
+            return cleaned;
+        }
+    }
+    fallback.to_owned()
+}
+
+fn save_device_name(data_dir: &std::path::Path, name: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(data_dir)?;
+    std::fs::write(data_dir.join("device_name.txt"), name)
+}
+
+#[derive(Clone, Debug)]
+struct LastPeer {
+    label: String,
+    addr: String,
+    fingerprint: String,
+}
+
+fn load_last_peer(data_dir: &std::path::Path) -> Option<LastPeer> {
+    let raw = std::fs::read_to_string(data_dir.join("last_peer.txt")).ok()?;
+    let mut lines = raw.lines();
+    let label = lines.next()?.trim().to_owned();
+    let addr = lines.next()?.trim().to_owned();
+    let fingerprint = lines.next().unwrap_or("").trim().to_owned();
+    if addr.is_empty() {
+        return None;
+    }
+    Some(LastPeer {
+        label,
+        addr,
+        fingerprint,
+    })
+}
+
+fn save_last_peer(data_dir: &std::path::Path, peer: &LastPeer) {
+    let _ = std::fs::create_dir_all(data_dir);
+    let content = format!(
+        "{}\n{}\n{}",
+        peer.label.replace(['\r', '\n'], " "),
+        peer.addr.replace(['\r', '\n'], ""),
+        peer.fingerprint.replace(['\r', '\n'], "")
+    );
+    let _ = std::fs::write(data_dir.join("last_peer.txt"), content);
+}
+
+#[cfg(windows)]
+fn available_disk_bytes(path: &std::path::Path) -> Option<u64> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let dir = if path.is_dir() {
+        path.to_path_buf()
+    } else {
+        path.parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| path.to_path_buf())
+    };
+    let out = std::process::Command::new("cmd")
+        .args(["/C", "dir", "/-C"])
+        .arg(&dir)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().rev().find(|l| l.contains("bytes free"))?;
+    let digits: String = line
+        .split_whitespace()
+        .rev()
+        .skip(2)
+        .next()?
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse::<u64>().ok()
+}
+
+#[cfg(not(windows))]
+fn available_disk_bytes(_path: &std::path::Path) -> Option<u64> {
+    None
+}
+
+fn friendly_send_error(msg: &str) -> String {
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("connection lost") || lower.contains("timed out") || lower.contains("reset") {
+        "Connection lost — tap Retry / Resume when the other device is back online.".to_owned()
+    } else {
+        format!("Send failed: {msg}")
+    }
+}
+
+type RetryEntry = (Vec<PathBuf>, SocketAddr, Option<[u8; 32]>, String, ConflictPolicy);
+
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -236,7 +459,8 @@ fn main() -> Result<()> {
     let data_dir = platform::app_data_dir();
     let recv_dir_default = platform::default_receive_dir();
     let _ = std::fs::create_dir_all(&recv_dir_default);
-    let device_name = platform::default_device_name();
+    let device_name = load_device_name(&data_dir, &platform::default_device_name());
+    let device_name_state: Arc<Mutex<String>> = Arc::new(Mutex::new(device_name.clone()));
     let identity = platform::load_or_create_identity(&data_dir, &device_name)?;
     let db_path = data_dir.join("lanxfer.db");
     let store = Arc::new(TransferStore::open(&db_path)?);
@@ -249,11 +473,21 @@ fn main() -> Result<()> {
 
     let ui = MainWindow::new().map_err(|e| anyhow::anyhow!("Slint init failed: {e}"))?;
     ui.set_device_name(device_name.clone().into());
+    ui.set_device_name_draft(device_name.clone().into());
     ui.set_device_fingerprint(identity.fingerprint_hex().into());
     ui.set_dest_dir(recv_dir_default.display().to_string().into());
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
 
     let selected_paths: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
+    let retry_map: Arc<Mutex<std::collections::HashMap<String, RetryEntry>>> =
+        Arc::new(Mutex::new(std::collections::HashMap::new()));
+    if let Some(last) = load_last_peer(&data_dir)
+        && !last.addr.trim().is_empty()
+    {
+        ui.set_selected_peer_label(last.label.into());
+        ui.set_target_addr(last.addr.into());
+        ui.set_target_fingerprint(last.fingerprint.into());
+    }
 
     // Wire native OS file/folder drag-and-drop onto the Slint window via winit.
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -267,9 +501,11 @@ fn main() -> Result<()> {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| path.display().to_string());
-                if let Ok(mut list) = sel_drop.lock() {
-                    list.push(path.clone());
-                }
+                let added = if let Ok(mut list) = sel_drop.lock() {
+                    push_unique_path(&mut list, path.clone())
+                } else {
+                    false
+                };
                 let w = weak_drop.clone();
                 let s = Arc::clone(&sel_drop);
                 let _ = slint::invoke_from_event_loop(move || {
@@ -278,7 +514,11 @@ fn main() -> Result<()> {
                             rebuild_selected_files_ui(&ui, &list);
                         }
                         ui.set_active_screen(1);
-                        ui.set_toast_text(format!("Added {file_name}").into());
+                        if added {
+                            ui.set_toast_text(format!("Added {file_name}").into());
+                        } else {
+                            ui.set_toast_text(format!("Already selected: {file_name}").into());
+                        }
                     }
                 });
             }
@@ -292,6 +532,7 @@ fn main() -> Result<()> {
     let listen_port_state: Arc<Mutex<u16>> = Arc::new(Mutex::new(0));
     let pending_approval: Arc<Mutex<Option<tokio::sync::oneshot::Sender<bool>>>> =
         Arc::new(Mutex::new(None));
+    let pending_internet_offer: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let active_pairing: Arc<Mutex<Option<(PairingToken, u64)>>> = Arc::new(Mutex::new(None));
     let visibility_atomic = Arc::new(std::sync::atomic::AtomicI32::new(0));
     let conflict_atomic = Arc::new(std::sync::atomic::AtomicI32::new(1));
@@ -318,11 +559,319 @@ fn main() -> Result<()> {
         }
     };
 
+    // Internet (WebRTC / Cloudflare TURN relay) transfer session.
+    let (internet_tx, internet_rx) = mpsc::unbounded_channel::<InternetEvent>();
+    let internet = {
+        let initial_dest = dest_dir_state
+            .lock()
+            .map(|d| d.clone())
+            .unwrap_or_else(|_| platform::default_receive_dir());
+        let initial_conflict =
+            conflict_from_index(conflict_atomic.load(std::sync::atomic::Ordering::SeqCst));
+        let cfg = InternetConfig {
+            device_name: device_name.clone(),
+            dest_dir: initial_dest,
+            conflict_policy: initial_conflict,
+            engine: EngineConfig {
+                conflict_policy: initial_conflict,
+                ..EngineConfig::default()
+            },
+        };
+        let _guard = rt.enter();
+        InternetHandle::start(Arc::clone(&store), cfg, internet_tx)
+    };
+    {
+        let (ui_ev_tx, ui_ev_rx) = std::sync::mpsc::channel::<InternetEvent>();
+        let mut rx = internet_rx;
+        rt.spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                if ui_ev_tx.send(ev).is_err() {
+                    break;
+                }
+            }
+        });
+        let weak = ui.as_weak();
+        let toast = show_toast.clone();
+        let pending = Arc::clone(&pending_internet_offer);
+        let apply = move |ui: &MainWindow, ev: InternetEvent| match ev {
+            InternetEvent::Hosting { pin } => {
+                ui.set_internet_hosting(true);
+                ui.set_internet_code(pin.clone().into());
+                ui.set_internet_connected(false);
+                ui.set_internet_peer("".into());
+                ui.set_internet_path("".into());
+                toast(format!("Internet code {pin} ready"));
+            }
+            InternetEvent::Joining { pin } => {
+                ui.set_internet_hosting(false);
+                ui.set_internet_code("----".into());
+                ui.set_internet_connected(false);
+                ui.set_internet_peer("".into());
+                ui.set_internet_path("".into());
+                ui.set_internet_status(format!("Connecting to {pin}...").into());
+            }
+            InternetEvent::Connected { peer_name } => {
+                ui.set_internet_connected(true);
+                ui.set_internet_peer(peer_name.into());
+                ui.set_internet_path("".into());
+                ui.set_active_screen(1);
+            }
+            InternetEvent::ConnectionPath { relayed } => {
+                ui.set_internet_path(
+                    if relayed { "Relay (TURN)" } else { "Direct" }.into(),
+                );
+            }
+            InternetEvent::Status(s) => ui.set_internet_status(s.into()),
+            InternetEvent::Notice(s) => toast(s),
+            InternetEvent::Error(s) => {
+                if !ui.get_internet_connected() {
+                    ui.set_internet_status(s.clone().into());
+                }
+                toast(s);
+            }
+            InternetEvent::IncomingOffer {
+                id,
+                name,
+                rel_path,
+                size,
+                mime: _,
+                peer_name,
+            } => {
+                if let Ok(mut g) = pending.lock() {
+                    *g = Some(id);
+                }
+                let display = if rel_path.is_empty() {
+                    name.clone()
+                } else {
+                    rel_path
+                };
+                let summary = format!(
+                    "{peer_name} wants to send {display} over the internet ({}). Accept and save?",
+                    format_bytes(size)
+                );
+                ui.set_pending_incoming(true);
+                ui.set_pending_incoming_summary(summary.into());
+                ui.set_incoming_status("Internet transfer waiting for your approval...".into());
+                ui.set_active_screen(2);
+                platform::notify_user(
+                    "Incoming internet transfer",
+                    &format!("{peer_name} wants to send {name}"),
+                );
+                toast(format!("Incoming internet file: {name}"));
+            }
+            InternetEvent::IncomingResolved {
+                id,
+                accepted,
+                message,
+            } => {
+                let was_pending = pending
+                    .lock()
+                    .ok()
+                    .and_then(|mut g| {
+                        if g.as_deref() == Some(id.as_str()) {
+                            g.take()
+                        } else {
+                            None
+                        }
+                    })
+                    .is_some();
+                if was_pending {
+                    ui.set_pending_incoming(false);
+                }
+                ui.set_incoming_status(message.clone().into());
+                if accepted {
+                    ui.set_active_screen(4);
+                    toast(format!("Receiving over internet: {message}"));
+                } else if was_pending {
+                    toast(message);
+                }
+            }
+            InternetEvent::Progress(p) => {
+                update_transfer_model(ui, &p.snapshot, &p.title, &p.peer_name, false);
+            }
+            InternetEvent::FileSaved {
+                name,
+                verified,
+                bytes,
+                ..
+            } => {
+                ui.set_incoming_status(
+                    format!(
+                        "{} {name} ({})",
+                        if verified { "Verified & saved" } else { "Saved" },
+                        format_bytes(bytes)
+                    )
+                    .into(),
+                );
+                platform::notify_user(
+                    "File received over internet",
+                    &format!("{name} ({})", format_bytes(bytes)),
+                );
+            }
+            InternetEvent::HistoryChanged => {
+                ui.invoke_refresh_history_clicked();
+            }
+            InternetEvent::Disconnected { reason } => {
+                let was_connected = ui.get_internet_connected();
+                if let Ok(mut g) = pending.lock()
+                    && g.take().is_some()
+                {
+                    ui.set_pending_incoming(false);
+                }
+                ui.set_internet_connected(false);
+                ui.set_internet_peer("".into());
+                ui.set_internet_path("".into());
+                if ui.get_internet_hosting() {
+                    let code = ui.get_internet_code().to_string();
+                    ui.set_internet_status(
+                        format!(
+                            "{reason}. Still hosting code {code} — waiting for another device..."
+                        )
+                        .into(),
+                    );
+                } else {
+                    ui.set_internet_hosting(false);
+                    ui.set_internet_code("----".into());
+                    if was_connected {
+                        ui.set_internet_status(format!("Disconnected: {reason}").into());
+                        toast(format!("Internet disconnected: {reason}"));
+                    }
+                }
+            }
+            InternetEvent::Stopped => {
+                if let Ok(mut g) = pending.lock()
+                    && g.take().is_some()
+                {
+                    ui.set_pending_incoming(false);
+                }
+                ui.set_internet_hosting(false);
+                ui.set_internet_connected(false);
+                ui.set_internet_code("----".into());
+                ui.set_internet_peer("".into());
+                ui.set_internet_path("".into());
+                ui.set_internet_status("Not connected".into());
+            }
+        };
+        let timer = Rc::new(slint::Timer::default());
+        timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(40),
+            move || {
+                while let Ok(ev) = ui_ev_rx.try_recv() {
+                    if let Some(ui) = weak.upgrade() {
+                        apply(&ui, ev);
+                    }
+                }
+            },
+        );
+        // Keep the polling timer alive until the UI event loop exits.
+        std::mem::forget(timer);
+    }
+    {
+        let weak = ui.as_weak();
+        let handle = internet.clone();
+        let toast = show_toast.clone();
+        ui.on_internet_host_clicked(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_internet_hosting(true);
+                ui.set_internet_code("----".into());
+                ui.set_internet_connected(false);
+                ui.set_internet_peer("".into());
+                ui.set_internet_path("".into());
+                ui.set_internet_status("Registering your 4-digit internet code...".into());
+            }
+            handle.host();
+            toast("Starting internet host...".into());
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let handle = internet.clone();
+        let toast = show_toast.clone();
+        ui.on_internet_join_clicked(move |raw| {
+            let code = raw.trim().to_owned();
+            if code.len() != 4 || !code.bytes().all(|b| b.is_ascii_digit()) {
+                toast("Enter a 4-digit internet code".into());
+                return;
+            }
+            if let Some(ui) = weak.upgrade() {
+                ui.set_internet_hosting(false);
+                ui.set_internet_code("----".into());
+                ui.set_internet_connected(false);
+                ui.set_internet_peer("".into());
+                ui.set_internet_path("".into());
+                ui.set_internet_status(format!("Connecting to {code}...").into());
+            }
+            handle.join(code.clone());
+            toast(format!("Connecting to internet code {code}..."));
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let handle = internet.clone();
+        let pending = Arc::clone(&pending_internet_offer);
+        let toast = show_toast.clone();
+        ui.on_internet_stop_clicked(move || {
+            handle.stop();
+            if let Ok(mut g) = pending.lock()
+                && g.take().is_some()
+                && let Some(ui) = weak.upgrade()
+            {
+                ui.set_pending_incoming(false);
+            }
+            if let Some(ui) = weak.upgrade() {
+                ui.set_internet_hosting(false);
+                ui.set_internet_connected(false);
+                ui.set_internet_code("----".into());
+                ui.set_internet_peer("".into());
+                ui.set_internet_path("".into());
+                ui.set_internet_status("Not connected".into());
+            }
+            toast("Stopped internet session".into());
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let toast = show_toast.clone();
+        ui.on_internet_copy_code_clicked(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let pin = ui.get_internet_code().to_string();
+            if pin.trim().is_empty() || pin == "----" {
+                toast("Host an internet code first".into());
+                return;
+            }
+            match arboard::Clipboard::new().and_then(|mut cb| cb.set_text(pin.clone())) {
+                Ok(()) => toast(format!("Copied internet code {pin}")),
+                Err(err) => toast(format!("Clipboard error: {err}")),
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let handle = internet.clone();
+        let sel = Arc::clone(&selected_paths);
+        let toast = show_toast.clone();
+        ui.on_send_internet_clicked(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let sources = sel.lock().map(|l| l.clone()).unwrap_or_default();
+            if sources.is_empty() {
+                toast("Select at least one file or folder first".into());
+                return;
+            }
+            if !ui.get_internet_connected() {
+                toast("Connect over the internet first".into());
+                return;
+            }
+            ui.set_active_screen(4);
+            handle.send_files(sources);
+        });
+    }
+
     // Start live QUIC + TLS 1.3 receiver & mDNS advertiser on background Tokio runtime.
     {
         let weak = ui.as_weak();
         let id = identity.clone();
-        let dev_name = device_name.clone();
+        let dev_name_state = Arc::clone(&device_name_state);
         let store_rx = Arc::clone(&store);
         let dest_rx = Arc::clone(&dest_dir_state);
         let port_state = Arc::clone(&listen_port_state);
@@ -334,8 +883,7 @@ fn main() -> Result<()> {
         let mdns_slot = Arc::clone(&mdns_handle);
 
         rt.spawn(async move {
-            let bind_addr = SocketAddr::from(([0, 0, 0, 0], 0));
-            let ep = match bind_server(bind_addr, &id) {
+            let ep = match bind_server_preferred(&id) {
                 Ok(e) => e,
                 Err(err) => {
                     let msg = format!("Listener error: {err}");
@@ -356,7 +904,11 @@ fn main() -> Result<()> {
                 None => format!("0.0.0.0:{local_port}"),
             };
             let short_id: String = id.fingerprint_hex().chars().take(8).collect();
-            if let Ok((daemon, _name)) = discovery::advertise(&dev_name, &short_id, local_port)
+            let current_name = dev_name_state
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_else(|_| platform::default_device_name());
+            if let Ok((daemon, _name)) = discovery::advertise(&current_name, &short_id, local_port)
                 && let Ok(mut g) = mdns_slot.lock()
             {
                 *g = Some(daemon);
@@ -379,7 +931,10 @@ fn main() -> Result<()> {
                 let approval_conn = Arc::clone(&approval_slot);
                 let pairing_conn = Arc::clone(&pairing_slot);
                 let id_conn = id.clone();
-                let name_conn = dev_name.clone();
+                let name_conn = dev_name_state
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_else(|_| platform::default_device_name());
                 let vis_conn = Arc::clone(&vis_rx);
                 let conflict_conn = Arc::clone(&conflict_rx);
                 let ctrls_conn = Arc::clone(&ctrls_rx);
@@ -503,8 +1058,18 @@ fn main() -> Result<()> {
                             if let Ok(mut slot) = approval_conn.lock() {
                                 *slot = Some(atx);
                             }
+                            let low_space_warn = available_disk_bytes(&dest_conn)
+                                .filter(|free| *free < total_bytes)
+                                .map(|free| {
+                                    format!(
+                                        "\nWarning: Low disk space ({} free, need {}).",
+                                        format_bytes(free),
+                                        format_bytes(total_bytes)
+                                    )
+                                })
+                                .unwrap_or_default();
                             let summary_prompt = format!(
-                                "{sender_name} ({peer_addr}) wants to send {total_files} file(s) ({}). Accept and save?",
+                                "{sender_name} ({peer_addr}) wants to send {total_files} file(s) ({}). Accept and save?{low_space_warn}",
                                 format_bytes(total_bytes)
                             );
                             platform::notify_user(
@@ -635,20 +1200,26 @@ fn main() -> Result<()> {
     {
         let weak = ui.as_weak();
         let cache = Arc::clone(&discovered_cache);
+        let self_short_id: String = identity.fingerprint_hex().chars().take(8).collect();
         ui.on_scan_clicked(move || {
             if let Some(ui) = weak.upgrade() {
                 ui.set_discovery_state("searching".into());
             }
             let weak_bg = weak.clone();
             let cache_bg = Arc::clone(&cache);
+            let self_id = self_short_id.clone();
             std::thread::spawn(move || {
                 let res = discovery::browse_with_diagnostics(Duration::from_secs(2));
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak_bg.upgrade() else { return };
                     match res {
                         Ok(report) => {
-                            let items: Vec<PeerItem> = report
+                            let others: Vec<DiscoveredPeer> = report
                                 .peers
+                                .into_iter()
+                                .filter(|p| p.short_id != self_id)
+                                .collect();
+                            let items: Vec<PeerItem> = others
                                 .iter()
                                 .map(|p| PeerItem {
                                     id: p.short_id.clone().into(),
@@ -659,14 +1230,14 @@ fn main() -> Result<()> {
                                     trust_label: "Nearby".into(),
                                 })
                                 .collect();
-                            if let Some(first) = report.peers.first()
+                            if let Some(first) = others.first()
                                 && ui.get_pair_target_addr().is_empty()
                                 && let Some(addr) = first.addrs.iter().find(|a| a.is_ipv4()).or_else(|| first.addrs.first())
                             {
                                 ui.set_pair_target_addr(addr.to_string().into());
                             }
                             if let Ok(mut g) = cache_bg.lock() {
-                                *g = report.peers;
+                                *g = others;
                             }
                             ui.set_discovery_state(if items.is_empty() { "empty" } else { "ready" }.into());
                             ui.set_discovery_hint(report.hint.unwrap_or_default().into());
@@ -686,6 +1257,7 @@ fn main() -> Result<()> {
     {
         let weak = ui.as_weak();
         let cache = Arc::clone(&discovered_cache);
+        let dd_peer = data_dir.clone();
         ui.on_select_peer(move |id| {
             let Some(ui) = weak.upgrade() else { return };
             if let Ok(list) = cache.lock()
@@ -693,8 +1265,17 @@ fn main() -> Result<()> {
             {
                 ui.set_selected_peer_label(peer.display_name.clone().into());
                 if let Some(addr) = peer.addrs.iter().find(|a| a.is_ipv4()).or_else(|| peer.addrs.first()) {
-                    ui.set_target_addr(addr.to_string().into());
-                    ui.set_pair_target_addr(addr.to_string().into());
+                    let addr_s = addr.to_string();
+                    ui.set_target_addr(addr_s.clone().into());
+                    ui.set_pair_target_addr(addr_s.clone().into());
+                    save_last_peer(
+                        &dd_peer,
+                        &LastPeer {
+                            label: peer.display_name.clone(),
+                            addr: addr_s,
+                            fingerprint: String::new(),
+                        },
+                    );
                 }
             }
         });
@@ -709,9 +1290,17 @@ fn main() -> Result<()> {
                 && !files.is_empty()
                 && let Ok(mut list) = sel.lock()
             {
-                list.extend(files);
+                let mut skipped = 0usize;
+                for file in files {
+                    if !push_unique_path(&mut list, file) {
+                        skipped += 1;
+                    }
+                }
                 if let Some(ui) = weak.upgrade() {
                     rebuild_selected_files_ui(&ui, &list);
+                    if skipped > 0 {
+                        ui.set_toast_text(format!("Skipped {skipped} duplicate file(s)").into());
+                    }
                 }
             }
         });
@@ -723,9 +1312,12 @@ fn main() -> Result<()> {
             if let Ok(Some(folder)) = platform::pick_folder()
                 && let Ok(mut list) = sel.lock()
             {
-                list.push(folder);
+                let added = push_unique_path(&mut list, folder);
                 if let Some(ui) = weak.upgrade() {
                     rebuild_selected_files_ui(&ui, &list);
+                    if !added {
+                        ui.set_toast_text("Folder already selected".into());
+                    }
                 }
             }
         });
@@ -758,13 +1350,54 @@ fn main() -> Result<()> {
         });
     }
 
+    // Add clipboard text/link as a backward-compatible .txt file
+    {
+        let weak = ui.as_weak();
+        let sel = Arc::clone(&selected_paths);
+        let dd_clip = data_dir.clone();
+        let toast = show_toast.clone();
+        ui.on_add_clipboard_clicked(move || {
+            let text = arboard::Clipboard::new()
+                .and_then(|mut cb| cb.get_text())
+                .unwrap_or_default();
+            if text.trim().is_empty() {
+                toast("Clipboard has no text to add".into());
+                return;
+            }
+            let dir = dd_clip.join("clipboard-shares");
+            if let Err(err) = std::fs::create_dir_all(&dir) {
+                toast(format!("Failed to prepare clipboard text: {err}"));
+                return;
+            }
+            let ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let path = dir.join(format!("shared-text-{ts}.txt"));
+            if let Err(err) = std::fs::write(&path, text.as_bytes()) {
+                toast(format!("Failed to save clipboard text: {err}"));
+                return;
+            }
+            if let Ok(mut list) = sel.lock() {
+                push_unique_path(&mut list, path);
+                if let Some(ui) = weak.upgrade() {
+                    rebuild_selected_files_ui(&ui, &list);
+                }
+            }
+            toast("Added clipboard text".into());
+        });
+    }
+
     // Send real encrypted QUIC batch
     {
         let weak = ui.as_weak();
         let sel = Arc::clone(&selected_paths);
         let ctrls = Arc::clone(&controls_map);
+        let retries = Arc::clone(&retry_map);
+        let dd_send = data_dir.clone();
         let rt_send = Arc::clone(&rt);
         let toast = show_toast.clone();
+        let net = internet.clone();
         ui.on_send_clicked(move || {
             let Some(ui) = weak.upgrade() else { return };
             let addr_str = ui.get_target_addr().to_string();
@@ -777,10 +1410,23 @@ fn main() -> Result<()> {
                 toast("Select at least one file or folder first".into());
                 return;
             }
+            // When connected over the internet and no valid LAN address is
+            // filled in, the main Send button sends over WebRTC/TURN.
+            if ui.get_internet_connected() && addr_str.trim().parse::<SocketAddr>().is_err() {
+                ui.set_active_screen(4);
+                net.send_files(sources);
+                return;
+            }
             let addr: SocketAddr = match addr_str.trim().parse() {
                 Ok(a) => a,
                 Err(_) => {
-                    toast("Enter a valid recipient IP:port".into());
+                    if addr_str.trim().is_empty() {
+                        ui.set_active_screen(0);
+                        toast("Select a device first".into());
+                    } else {
+                        ui.set_show_manual_addr(true);
+                        toast("Check IP:port under Advanced".into());
+                    }
                     return;
                 }
             };
@@ -809,30 +1455,70 @@ fn main() -> Result<()> {
             if let Ok(mut map) = ctrls.lock() {
                 map.insert(tx_id.clone(), control.clone());
             }
+            if let Ok(mut rmap) = retries.lock() {
+                rmap.insert(
+                    tx_id.clone(),
+                    (sources.clone(), addr, expected_fp, peer_label.clone(), conflict),
+                );
+            }
+            save_last_peer(
+                &dd_send,
+                &LastPeer {
+                    label: peer_label.clone(),
+                    addr: addr.to_string(),
+                    fingerprint: fp_str.trim().to_owned(),
+                },
+            );
             ui.set_active_screen(4);
             toast(format!("Sending {title}…"));
 
             let weak_tx = weak.clone();
+            let sel_done = Arc::clone(&sel);
+            let retries_done = Arc::clone(&retries);
             rt_send.spawn(async move {
+                eprintln!("[lanxfer] send {tx_id}: connecting to {addr}");
                 let ep = match bind_client(expected_fp) {
                     Ok(e) => e,
-                    Err(_) => return,
+                    Err(err) => {
+                        eprintln!("[lanxfer] send {tx_id}: bind client failed: {err}");
+                        report_send_failure(
+                            &weak_tx,
+                            &tx_id,
+                            &title,
+                            &peer_label,
+                            &format!("Client setup failed: {err}"),
+                        );
+                        return;
+                    }
                 };
                 let conn = match ep.connect(addr, "lanxfer") {
                     Ok(c) => match c.await {
                         Ok(c) => c,
                         Err(err) => {
-                            let msg = format!("Connect failed: {err}");
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(ui) = weak_tx.upgrade() {
-                                    ui.set_toast_text(msg.into());
-                                }
-                            });
+                            eprintln!("[lanxfer] send {tx_id}: connect failed: {err}");
+                            report_send_failure(
+                                &weak_tx,
+                                &tx_id,
+                                &title,
+                                &peer_label,
+                                &format!("Connect failed ({addr}): {err}"),
+                            );
                             return;
                         }
                     },
-                    Err(_) => return,
+                    Err(err) => {
+                        eprintln!("[lanxfer] send {tx_id}: connect start failed: {err}");
+                        report_send_failure(
+                            &weak_tx,
+                            &tx_id,
+                            &title,
+                            &peer_label,
+                            &format!("Connect failed ({addr}): {err}"),
+                        );
+                        return;
+                    }
                 };
+                eprintln!("[lanxfer] send {tx_id}: connected, sending offer");
 
                 let (ptx, mut prx) = mpsc::channel::<ProgressSnapshot>(16);
                 let weak_p = weak_tx.clone();
@@ -866,7 +1552,51 @@ fn main() -> Result<()> {
                     conflict_policy: conflict,
                     ..EngineConfig::default()
                 };
-                let _ = send_batch_quic(&conn, &tx_id, &sources, "desktop", &cfg, &control, Some(ptx)).await;
+                match send_batch_quic(&conn, &tx_id, &sources, "desktop", &cfg, &control, Some(ptx)).await {
+                    Ok(summary) => {
+                        eprintln!(
+                            "[lanxfer] send {tx_id}: complete, {} file(s), {} bytes",
+                            summary.files_completed + summary.files_skipped,
+                            summary.bytes_total
+                        );
+                        if let Ok(mut rmap) = retries_done.lock() {
+                            rmap.remove(&tx_id);
+                        }
+                        if let Ok(mut list) = sel_done.lock() {
+                            list.clear();
+                            let w_clr = weak_tx.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = w_clr.upgrade() {
+                                    rebuild_selected_files_ui(&ui, &[]);
+                                    ui.set_toast_text("Sent — selection cleared".into());
+                                }
+                            });
+                        }
+                    }
+                    Err(_err) if control.is_cancelled() => {
+                        eprintln!("[lanxfer] send {tx_id}: cancelled");
+                    }
+                    Err(err) => {
+                        let msg = err.to_string();
+                        eprintln!("[lanxfer] send {tx_id}: failed: {msg}");
+                        if msg.to_ascii_lowercase().contains("declined") {
+                            let weak_d = weak_tx.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak_d.upgrade() {
+                                    ui.set_toast_text(format!("Receiver declined: {msg}").into());
+                                }
+                            });
+                        } else {
+                            report_send_failure(
+                                &weak_tx,
+                                &tx_id,
+                                &title,
+                                &peer_label,
+                                &friendly_send_error(&msg),
+                            );
+                        }
+                    }
+                }
                 conn.close(0u32.into(), b"done");
             });
         });
@@ -877,8 +1607,9 @@ fn main() -> Result<()> {
         let weak = ui.as_weak();
         let ctrls = Arc::clone(&controls_map);
         let toast = show_toast.clone();
+        let net = internet.clone();
         ui.on_transfer_action(move |id, action| {
-            if let Ok(map) = ctrls.lock()
+            let handled_lan = if let Ok(map) = ctrls.lock()
                 && let Some(ctrl) = map.get(id.as_str())
             {
                 match action.as_str() {
@@ -935,6 +1666,69 @@ fn main() -> Result<()> {
                     }
                     _ => {}
                 }
+                true
+            } else {
+                false
+            };
+            if handled_lan {
+                return;
+            }
+            // Not a LAN row: route to the internet (WebRTC) session.
+            let Some(act) = InternetAction::parse(action.as_str()) else {
+                return;
+            };
+            match act {
+                InternetAction::Pause => {
+                    net.action(id.clone(), act);
+                    if let Some(ui) = weak.upgrade() {
+                        let model = ui.get_transfers();
+                        for i in 0..model.row_count() {
+                            if let Some(mut row) = model.row_data(i)
+                                && row.id == id
+                            {
+                                row.state = "paused".into();
+                                row.state_label = "Paused".into();
+                                row.state_icon = "pause".into();
+                                row.speed_label = "Paused".into();
+                                row.eta_label = "—".into();
+                                model.set_row_data(i, row);
+                                break;
+                            }
+                        }
+                    }
+                    toast("Paused internet transfer".into());
+                }
+                InternetAction::Resume => {
+                    net.action(id.clone(), act);
+                    if let Some(ui) = weak.upgrade() {
+                        let model = ui.get_transfers();
+                        for i in 0..model.row_count() {
+                            if let Some(mut row) = model.row_data(i)
+                                && row.id == id
+                            {
+                                row.state = "transferring".into();
+                                row.state_label = "Transferring".into();
+                                row.state_icon = "send".into();
+                                row.speed_label = "Resuming…".into();
+                                model.set_row_data(i, row);
+                                break;
+                            }
+                        }
+                    }
+                    toast("Resumed internet transfer".into());
+                }
+                InternetAction::Cancel => {
+                    net.action(id.clone(), act);
+                    if let Some(ui) = weak.upgrade() {
+                        let model = ui.get_transfers();
+                        let kept: Vec<TransferItem> = (0..model.row_count())
+                            .filter_map(|i| model.row_data(i))
+                            .filter(|row| row.id != id)
+                            .collect();
+                        ui.set_transfers(ModelRc::from(Rc::new(VecModel::from(kept))));
+                    }
+                    toast("Cancelled internet transfer".into());
+                }
             }
         });
     }
@@ -942,7 +1736,16 @@ fn main() -> Result<()> {
     // Incoming Accept / Decline
     {
         let slot = Arc::clone(&pending_approval);
+        let net_offer = Arc::clone(&pending_internet_offer);
+        let net = internet.clone();
+        let toast = show_toast.clone();
         ui.on_accept_incoming_clicked(move || {
+            let offering = net_offer.lock().ok().and_then(|g| g.clone());
+            if let Some(id) = offering {
+                net.respond_offer(id, true);
+                toast("Accepting internet transfer…".into());
+                return;
+            }
             if let Ok(mut g) = slot.lock()
                 && let Some(tx) = g.take()
             {
@@ -952,7 +1755,16 @@ fn main() -> Result<()> {
     }
     {
         let slot = Arc::clone(&pending_approval);
+        let net_offer = Arc::clone(&pending_internet_offer);
+        let net = internet.clone();
+        let toast = show_toast.clone();
         ui.on_decline_incoming_clicked(move || {
+            let offering = net_offer.lock().ok().and_then(|g| g.clone());
+            if let Some(id) = offering {
+                net.respond_offer(id, false);
+                toast("Declined internet transfer".into());
+                return;
+            }
             if let Ok(mut g) = slot.lock()
                 && let Some(tx) = g.take()
             {
@@ -965,7 +1777,7 @@ fn main() -> Result<()> {
     {
         let weak = ui.as_weak();
         let id = identity.clone();
-        let name = device_name.clone();
+        let name_state = Arc::clone(&device_name_state);
         let port_state = Arc::clone(&listen_port_state);
         let pairing_slot = Arc::clone(&active_pairing);
         let toast = show_toast.clone();
@@ -977,6 +1789,10 @@ fn main() -> Result<()> {
             } else {
                 vec![]
             };
+            let name = name_state
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_else(|_| platform::default_device_name());
             if let Ok((offer, tok, pin)) = QrPairingOffer::create_with_pin(&name, &id.fingerprint, addrs, DEFAULT_PAIR_TTL_SECS)
                 && let Some(ui) = weak.upgrade()
             {
@@ -1025,7 +1841,7 @@ fn main() -> Result<()> {
     {
         let weak = ui.as_weak();
         let id = identity.clone();
-        let name = device_name.clone();
+        let name_state = Arc::clone(&device_name_state);
         let st = Arc::clone(&store);
         let rt_pair = Arc::clone(&rt);
         let toast = show_toast.clone();
@@ -1090,7 +1906,10 @@ fn main() -> Result<()> {
             });
             let weak_bg = weak.clone();
             let id_bg = id.clone();
-            let name_bg = name.clone();
+            let name_bg = name_state
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_else(|_| platform::default_device_name());
             let st_bg = Arc::clone(&st);
             let self_short_id: String = id.fingerprint_hex().chars().take(8).collect();
             rt_pair.spawn(async move {
@@ -1303,11 +2122,17 @@ fn main() -> Result<()> {
     {
         let weak = ui.as_weak();
         let dest = Arc::clone(&dest_dir_state);
+        let conflict = Arc::clone(&conflict_atomic);
+        let net = internet.clone();
         ui.on_pick_dest_clicked(move || {
             if let Ok(Some(dir)) = platform::pick_folder() {
                 if let Ok(mut g) = dest.lock() {
                     *g = dir.clone();
                 }
+                let policy = conflict_from_index(
+                    conflict.load(std::sync::atomic::Ordering::SeqCst),
+                );
+                net.update_config(dir.clone(), policy);
                 if let Some(ui) = weak.upgrade() {
                     ui.set_dest_dir(dir.display().to_string().into());
                 }
@@ -1319,7 +2144,7 @@ fn main() -> Result<()> {
         let vis = Arc::clone(&visibility_atomic);
         let mdns_slot = Arc::clone(&mdns_handle);
         let id = identity.clone();
-        let dev_name = device_name.clone();
+        let dev_name_state = Arc::clone(&device_name_state);
         let port_state = Arc::clone(&listen_port_state);
         let toast = show_toast.clone();
         ui.on_cycle_visibility(move || {
@@ -1339,6 +2164,10 @@ fn main() -> Result<()> {
                     let port = port_state.lock().map(|p| *p).unwrap_or(0);
                     if port > 0 {
                         let short_id: String = id.fingerprint_hex().chars().take(8).collect();
+                        let dev_name = dev_name_state
+                            .lock()
+                            .map(|s| s.clone())
+                            .unwrap_or_else(|_| platform::default_device_name());
                         if let Ok((d, _)) = discovery::advertise(&dev_name, &short_id, port) {
                             *g = Some(d);
                         }
@@ -1354,9 +2183,208 @@ fn main() -> Result<()> {
         });
     }
     {
+        let weak = ui.as_weak();
+        let dev_name_state = Arc::clone(&device_name_state);
+        let data_dir_save = data_dir.clone();
+        let mdns_slot = Arc::clone(&mdns_handle);
+        let id = identity.clone();
+        let port_state = Arc::clone(&listen_port_state);
+        let vis = Arc::clone(&visibility_atomic);
+        let inet_name = internet.clone();
+        let toast = show_toast.clone();
+        ui.on_device_name_changed(move |raw| {
+            let cleaned = sanitize_device_name(&raw);
+            if cleaned.is_empty() {
+                toast("Device name cannot be empty".into());
+                return;
+            }
+            if let Err(err) = save_device_name(&data_dir_save, &cleaned) {
+                toast(format!("Failed to save name: {err}"));
+                return;
+            }
+            if let Ok(mut g) = dev_name_state.lock() {
+                *g = cleaned.clone();
+            }
+            inet_name.set_device_name(cleaned.clone());
+            if let Some(ui) = weak.upgrade() {
+                ui.set_device_name(cleaned.clone().into());
+                ui.set_device_name_draft(cleaned.clone().into());
+            }
+            if vis.load(std::sync::atomic::Ordering::SeqCst) != 2 {
+                let port = port_state.lock().map(|p| *p).unwrap_or(0);
+                if port > 0
+                    && let Ok(mut g) = mdns_slot.lock()
+                {
+                    if let Some(old) = g.take() {
+                        let _ = old.shutdown();
+                    }
+                    let short_id: String = id.fingerprint_hex().chars().take(8).collect();
+                    if let Ok((d, _)) = discovery::advertise(&cleaned, &short_id, port) {
+                        *g = Some(d);
+                    }
+                }
+            }
+            toast(format!("Device name saved: {cleaned}"));
+        });
+    }
+    {
         let conflict = Arc::clone(&conflict_atomic);
+        let dest = Arc::clone(&dest_dir_state);
+        let net = internet.clone();
         ui.on_conflict_changed(move |idx| {
             conflict.store(idx, std::sync::atomic::Ordering::SeqCst);
+            let dest_dir = dest
+                .lock()
+                .map(|d| d.clone())
+                .unwrap_or_else(|_| platform::default_receive_dir());
+            net.update_config(dest_dir, conflict_from_index(idx));
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let toast = show_toast.clone();
+        ui.on_clear_finished_transfers(move || {
+            if let Some(ui) = weak.upgrade() {
+                let model = ui.get_transfers();
+                let total = model.row_count();
+                let kept: Vec<TransferItem> = (0..total)
+                    .filter_map(|i| model.row_data(i))
+                    .filter(|row| {
+                        matches!(
+                            row.state.as_str(),
+                            "connecting"
+                                | "waiting"
+                                | "transferring"
+                                | "paused"
+                                | "resuming"
+                                | "verifying"
+                        )
+                    })
+                    .collect();
+                let removed = total.saturating_sub(kept.len());
+                ui.set_transfers(ModelRc::from(Rc::new(VecModel::from(kept))));
+                if removed > 0 {
+                    toast(format!("Cleared {removed} finished transfer(s)"));
+                } else {
+                    toast("No finished transfers to clear".into());
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_dismiss_transfer(move |id| {
+            if let Some(ui) = weak.upgrade() {
+                let model = ui.get_transfers();
+                let kept: Vec<TransferItem> = (0..model.row_count())
+                    .filter_map(|i| model.row_data(i))
+                    .filter(|row| row.id != id)
+                    .collect();
+                ui.set_transfers(ModelRc::from(Rc::new(VecModel::from(kept))));
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let retries = Arc::clone(&retry_map);
+        let ctrls = Arc::clone(&controls_map);
+        let rt_retry = Arc::clone(&rt);
+        let toast = show_toast.clone();
+        ui.on_retry_transfer(move |old_id| {
+            let entry = retries
+                .lock()
+                .ok()
+                .and_then(|mut m| m.remove(old_id.as_str()));
+            let Some((sources, addr, expected_fp, peer_label, conflict)) = entry else {
+                toast("Original files unavailable — re-select them to resend".into());
+                return;
+            };
+            if let Some(ui) = weak.upgrade() {
+                let model = ui.get_transfers();
+                let kept: Vec<TransferItem> = (0..model.row_count())
+                    .filter_map(|i| model.row_data(i))
+                    .filter(|r| r.id != old_id)
+                    .collect();
+                ui.set_transfers(ModelRc::from(Rc::new(VecModel::from(kept))));
+            }
+            let tx_id = new_tx_id();
+            let title = if sources.len() == 1 {
+                sources[0]
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "Transfer".into())
+            } else {
+                format!("{} items", sources.len())
+            };
+            let control = TransferControl::new();
+            if let Ok(mut map) = ctrls.lock() {
+                map.insert(tx_id.clone(), control.clone());
+            }
+            if let Ok(mut rmap) = retries.lock() {
+                rmap.insert(
+                    tx_id.clone(),
+                    (sources.clone(), addr, expected_fp, peer_label.clone(), conflict),
+                );
+            }
+            toast(format!("Retrying {title}…"));
+            let weak_tx = weak.clone();
+            let retries_done = Arc::clone(&retries);
+            rt_retry.spawn(async move {
+                let ep = match bind_client(expected_fp) {
+                    Ok(e) => e,
+                    Err(err) => {
+                        report_send_failure(&weak_tx, &tx_id, &title, &peer_label, &format!("Client setup failed: {err}"));
+                        return;
+                    }
+                };
+                let conn = match ep.connect(addr, "lanxfer") {
+                    Ok(c) => match c.await {
+                        Ok(c) => c,
+                        Err(err) => {
+                            report_send_failure(&weak_tx, &tx_id, &title, &peer_label, &friendly_send_error(&err.to_string()));
+                            return;
+                        }
+                    },
+                    Err(err) => {
+                        report_send_failure(&weak_tx, &tx_id, &title, &peer_label, &friendly_send_error(&err.to_string()));
+                        return;
+                    }
+                };
+                let (ptx, mut prx) = mpsc::channel::<ProgressSnapshot>(16);
+                let weak_p = weak_tx.clone();
+                let title_p = title.clone();
+                let peer_p = peer_label.clone();
+                let ctrl_p = control.clone();
+                tokio::spawn(async move {
+                    while let Some(snap) = prx.recv().await {
+                        let w = weak_p.clone();
+                        let t = title_p.clone();
+                        let p = peer_p.clone();
+                        let c = ctrl_p.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = w.upgrade() && !c.is_cancelled() {
+                                update_transfer_model(&ui, &snap, &t, &p, c.is_paused());
+                            }
+                        });
+                    }
+                });
+                let cfg = EngineConfig {
+                    conflict_policy: conflict,
+                    ..EngineConfig::default()
+                };
+                match send_batch_quic(&conn, &tx_id, &sources, "desktop", &cfg, &control, Some(ptx)).await {
+                    Ok(_) => {
+                        if let Ok(mut rmap) = retries_done.lock() {
+                            rmap.remove(&tx_id);
+                        }
+                    }
+                    Err(_) if control.is_cancelled() => {}
+                    Err(err) => {
+                        report_send_failure(&weak_tx, &tx_id, &title, &peer_label, &friendly_send_error(&err.to_string()));
+                    }
+                }
+                conn.close(0u32.into(), b"done");
+            });
         });
     }
     {

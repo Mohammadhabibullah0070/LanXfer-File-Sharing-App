@@ -264,6 +264,18 @@ where
         stats.total_files,
         stats.total_bytes,
     );
+    reporter.set_files(
+        file_entries
+            .iter()
+            .take(64)
+            .map(|e| crate::progress::FileProgressItem {
+                name: e.entry.rel_path.join("/"),
+                bytes_done: 0,
+                bytes_total: e.entry.size_bytes,
+                state: "queued".to_owned(),
+            })
+            .collect(),
+    );
     reporter.emit(TransferState::Offering, "", true);
 
     write_frame(
@@ -327,7 +339,8 @@ where
     let mut chunks_transferred: u64 = 0;
     let mut chunks_resumed: u64 = 0;
 
-    for item in file_entries {
+    for (file_idx, item) in file_entries.into_iter().enumerate() {
+        reporter.update_file(file_idx, 0, "active");
         if control.is_cancelled() {
             let _ = write_frame(
                 send,
@@ -377,6 +390,7 @@ where
         if skip_file {
             files_skipped += 1;
             reporter.files_done += 1;
+            reporter.update_file(file_idx, file_size, "skipped");
             reporter.bytes_done = reporter.bytes_done.saturating_add(file_size);
             reporter.emit(TransferState::Transferring, &rel_display, false);
             continue;
@@ -472,6 +486,7 @@ where
 
             offset += to_read as u64;
             chunk_index += 1;
+            reporter.add_file_bytes(file_idx, to_read as u64);
             reporter.bytes_done = reporter.bytes_done.saturating_add(to_read as u64);
             reporter.emit(TransferState::Transferring, &rel_display, false);
         }
@@ -509,6 +524,7 @@ where
         }
 
         files_completed += 1;
+        reporter.update_file(file_idx, file_size, "done");
         reporter.files_done += 1;
         reporter.emit(TransferState::Transferring, &rel_display, false);
     }
@@ -781,6 +797,8 @@ where
     )?;
 
     let mut received_entries: u64 = 0;
+    let mut recv_files: Vec<crate::progress::FileProgressItem> = Vec::new();
+    let mut recv_file_idx: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
     loop {
         match read_frame_with_limit(recv, config.max_frame_payload_len).await? {
             ControlMessage::ManifestPage { entries, .. } => {
@@ -790,6 +808,16 @@ where
                 }
                 for e in &entries {
                     let _ = safe_join(dest_dir, &e.rel_path)?;
+                    if e.kind == EntryKind::File && recv_files.len() < 64 {
+                        let idx = recv_files.len();
+                        recv_file_idx.insert(e.entry_id, idx);
+                        recv_files.push(crate::progress::FileProgressItem {
+                            name: e.rel_path.join("/"),
+                            bytes_done: 0,
+                            bytes_total: e.size_bytes,
+                            state: "queued".to_owned(),
+                        });
+                    }
                 }
                 store.insert_manifest_page(&transfer_id, &entries)?;
             }
@@ -828,6 +856,7 @@ where
         total_files,
         total_bytes,
     );
+    reporter.set_files(recv_files);
     reporter.emit(TransferState::Transferring, "", true);
 
     let mut files_completed: u64 = 0;
@@ -845,6 +874,10 @@ where
                 ..
             } => {
                 let rel_display = rel_path.join("/");
+                let cur_file_idx = recv_file_idx.get(&entry_id).copied();
+                if let Some(idx) = cur_file_idx {
+                    reporter.update_file(idx, 0, "active");
+                }
                 let mut final_path = safe_join(dest_dir, &rel_path)?;
                 if let Some(parent) = final_path.parent() {
                     fs::create_dir_all(parent).await?;
@@ -855,6 +888,9 @@ where
                     match config.conflict_policy {
                         ConflictPolicy::Skip => {
                             store.set_entry_state(&transfer_id, entry_id, "skipped", None)?;
+                            if let Some(idx) = cur_file_idx {
+                                reporter.update_file(idx, file_size, "skipped");
+                            }
                             files_skipped += 1;
                             reporter.files_done += 1;
                             reporter.bytes_done = reporter.bytes_done.saturating_add(file_size);
@@ -959,6 +995,9 @@ where
                                 )?;
                                 store.add_verified_bytes(&transfer_id, u64::from(length))?;
                                 chunks_transferred += 1;
+                                if let Some(idx) = cur_file_idx {
+                                    reporter.add_file_bytes(idx, u64::from(length));
+                                }
                                 reporter.bytes_done =
                                     reporter.bytes_done.saturating_add(u64::from(length));
                                 reporter.emit(TransferState::Transferring, &rel_display, false);
@@ -1080,6 +1119,9 @@ where
 
                 fs::rename(&part_path, &final_path).await?;
                 store.set_entry_state(&transfer_id, entry_id, "completed", Some(&actual_full))?;
+                if let Some(idx) = cur_file_idx {
+                    reporter.update_file(idx, file_size, "done");
+                }
                 files_completed += 1;
                 reporter.files_done += 1;
 

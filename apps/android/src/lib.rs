@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 use transfer_core::config::{ConflictPolicy, EngineConfig};
 use transfer_core::discovery::{self, DiscoveredPeer};
 use transfer_core::identity::parse_fingerprint_hex;
+use transfer_core::internet::{InternetAction, InternetConfig, InternetEvent, InternetHandle};
 use transfer_core::pairing::{
     DEFAULT_PAIR_TTL_SECS, PairingToken, QrPairingOffer, handle_pair_after_request,
     send_pair_request_stream,
@@ -22,7 +23,7 @@ use transfer_core::progress::{ProgressSnapshot, TransferControl, TransferState};
 use transfer_core::protocol::{ControlMessage, read_frame_with_limit, write_frame};
 use transfer_core::store::TransferStore;
 use transfer_core::transfer::{recv_batch_after_offer_controlled, send_batch_quic};
-use transfer_core::transport::{bind_client, bind_server};
+use transfer_core::transport::{bind_client, bind_server_preferred};
 
 slint::include_modules!();
 
@@ -163,6 +164,76 @@ mod jni_bridge {
             "copyToClipboard",
             "(Ljava/lang/String;)V",
             &[JValue::Object(&jtext)],
+        );
+    }
+
+    pub fn log(message: &str) {
+        let Some(ctx) = ANDROID_CTX.get() else { return };
+        let Ok(mut env) = ctx.vm.attach_current_thread() else {
+            return;
+        };
+        let Ok(jmsg) = env.new_string(message) else {
+            return;
+        };
+        let _ = env.call_method(
+            ctx.activity.as_obj(),
+            "logDebug",
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&jmsg)],
+        );
+    }
+
+    pub fn get_available_disk_bytes(path: &str) -> Option<u64> {
+        let ctx = ANDROID_CTX.get()?;
+        let mut env = ctx.vm.attach_current_thread().ok()?;
+        let jpath = env.new_string(path).ok()?;
+        let val = env
+            .call_method(
+                ctx.activity.as_obj(),
+                "getAvailableDiskBytes",
+                "(Ljava/lang/String;)J",
+                &[JValue::Object(&jpath)],
+            )
+            .ok()?
+            .j()
+            .ok()?;
+        if val >= 0 { Some(val as u64) } else { None }
+    }
+
+    pub fn get_clipboard_text() -> String {
+        let Some(ctx) = ANDROID_CTX.get() else {
+            return String::new();
+        };
+        let Ok(mut env) = ctx.vm.attach_current_thread() else {
+            return String::new();
+        };
+        let Ok(obj) = env
+            .call_method(
+                ctx.activity.as_obj(),
+                "getClipboardText",
+                "()Ljava/lang/String;",
+                &[],
+            )
+            .and_then(|v| v.l())
+        else {
+            return String::new();
+        };
+        let jstr = JString::from(obj);
+        env.get_string(&jstr)
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    pub fn request_battery_opt() {
+        let Some(ctx) = ANDROID_CTX.get() else { return };
+        let Ok(mut env) = ctx.vm.attach_current_thread() else {
+            return;
+        };
+        let _ = env.call_method(
+            ctx.activity.as_obj(),
+            "requestBatteryOptimizationExemption",
+            "()V",
+            &[],
         );
     }
 
@@ -333,6 +404,28 @@ fn state_visuals(state: TransferState) -> (&'static str, &'static str, &'static 
     }
 }
 
+fn format_eta(secs: u64) -> String {
+    if secs >= 3600 {
+        let h = secs / 3600;
+        let m = (secs % 3600) / 60;
+        if m > 0 {
+            format!("{h}h {m}m left")
+        } else {
+            format!("{h}h left")
+        }
+    } else if secs >= 60 {
+        let m = secs / 60;
+        let s = secs % 60;
+        if s > 0 {
+            format!("{m}m {s}s left")
+        } else {
+            format!("{m}m left")
+        }
+    } else {
+        format!("{secs}s left")
+    }
+}
+
 fn update_transfer_model(
     ui: &MainWindow,
     snap: &ProgressSnapshot,
@@ -356,7 +449,7 @@ fn update_transfer_model(
     let mib_s = snap.bytes_per_sec / (1024.0 * 1024.0);
     let eta = snap
         .eta_seconds
-        .map(|s| format!("{s}s left"))
+        .map(format_eta)
         .unwrap_or_else(|| "—".into());
     let row = TransferItem {
         id: snap.transfer_id.clone().into(),
@@ -387,6 +480,42 @@ fn update_transfer_model(
         error_what: "".into(),
         error_next: "".into(),
         is_serious_error: false,
+        files: {
+            let file_rows: Vec<TransferFileItem> = snap
+                .files
+                .iter()
+                .map(|f| {
+                    let prog = if f.bytes_total > 0 {
+                        (f.bytes_done as f32 / f.bytes_total as f32).clamp(0.0, 1.0)
+                    } else if f.state == "done" || f.state == "skipped" {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    let meta = match f.state.as_str() {
+                        "done" => format!("Done • {}", format_bytes(f.bytes_total)),
+                        "skipped" => format!("Skipped • {}", format_bytes(f.bytes_total)),
+                        "active" => {
+                            let left = f.bytes_total.saturating_sub(f.bytes_done);
+                            format!(
+                                "{} / {} • {} left",
+                                format_bytes(f.bytes_done),
+                                format_bytes(f.bytes_total),
+                                format_bytes(left)
+                            )
+                        }
+                        _ => format!("Queued • {}", format_bytes(f.bytes_total)),
+                    };
+                    TransferFileItem {
+                        name: f.name.clone().into(),
+                        meta: meta.into(),
+                        state: f.state.clone().into(),
+                        progress: prog,
+                    }
+                })
+                .collect();
+            ModelRc::from(Rc::new(VecModel::from(file_rows)))
+        },
     };
 
     let model = ui.get_transfers();
@@ -460,6 +589,66 @@ impl Drop for ServiceGuard {
 
 // ─── Android Entry Point ────────────────────────────────────────────────────
 
+fn load_device_name(data_dir: &std::path::Path, fallback: &str) -> String {
+    let path = data_dir.join("device_name.txt");
+    if let Ok(raw) = std::fs::read_to_string(path) {
+        let cleaned = sanitize_device_name(&raw);
+        if !cleaned.is_empty() {
+            return cleaned;
+        }
+    }
+    fallback.to_owned()
+}
+
+fn sanitize_device_name(raw: &str) -> String {
+    raw.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(48)
+        .collect()
+}
+
+fn save_device_name(data_dir: &std::path::Path, name: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(data_dir)?;
+    std::fs::write(data_dir.join("device_name.txt"), name)
+}
+
+#[derive(Clone, Debug)]
+struct LastPeer {
+    label: String,
+    addr: String,
+    fingerprint: String,
+}
+
+fn load_last_peer(data_dir: &std::path::Path) -> Option<LastPeer> {
+    let raw = std::fs::read_to_string(data_dir.join("last_peer.txt")).ok()?;
+    let mut lines = raw.lines();
+    let label = lines.next()?.trim().to_owned();
+    let addr = lines.next()?.trim().to_owned();
+    let fingerprint = lines.next().unwrap_or("").trim().to_owned();
+    if addr.is_empty() {
+        return None;
+    }
+    Some(LastPeer {
+        label,
+        addr,
+        fingerprint,
+    })
+}
+
+fn save_last_peer(data_dir: &std::path::Path, peer: &LastPeer) {
+    let _ = std::fs::create_dir_all(data_dir);
+    let content = format!(
+        "{}\n{}\n{}",
+        peer.label.replace(['\r', '\n'], " "),
+        peer.addr.replace(['\r', '\n'], ""),
+        peer.fingerprint.replace(['\r', '\n'], "")
+    );
+    let _ = std::fs::write(data_dir.join("last_peer.txt"), content);
+}
+
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
     let data_dir: PathBuf = app
@@ -474,7 +663,8 @@ fn android_main(app: slint::android::AndroidApp) {
         return;
     }
 
-    let device_name = "Android Phone".to_owned();
+    let device_name = load_device_name(&data_dir, "Android Phone");
+    let device_name_state: Arc<Mutex<String>> = Arc::new(Mutex::new(device_name.clone()));
     let Ok(identity) = platform::load_or_create_identity(&data_dir, &device_name) else {
         return;
     };
@@ -492,6 +682,7 @@ fn android_main(app: slint::android::AndroidApp) {
 
     let Ok(ui) = MainWindow::new() else { return };
     ui.set_device_name(device_name.clone().into());
+    ui.set_device_name_draft(device_name.clone().into());
     ui.set_device_fingerprint(identity.fingerprint_hex().into());
     let initial_dest = jni_bridge::get_saved_dest_label()
         .unwrap_or_else(|| recv_dir.display().to_string());
@@ -499,12 +690,21 @@ fn android_main(app: slint::android::AndroidApp) {
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
 
     let selected_paths: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
+    ui.set_show_battery_opt(true);
+    if let Some(last) = load_last_peer(&data_dir)
+        && !last.addr.trim().is_empty()
+    {
+        ui.set_selected_peer_label(last.label.into());
+        ui.set_target_addr(last.addr.into());
+        ui.set_target_fingerprint(last.fingerprint.into());
+    }
     let discovered_cache: Arc<Mutex<Vec<DiscoveredPeer>>> = Arc::new(Mutex::new(Vec::new()));
     let controls_map: Arc<Mutex<HashMap<String, TransferControl>>> =
         Arc::new(Mutex::new(HashMap::new()));
     let listen_port_state: Arc<Mutex<u16>> = Arc::new(Mutex::new(0));
     let pending_approval: Arc<Mutex<Option<tokio::sync::oneshot::Sender<bool>>>> =
         Arc::new(Mutex::new(None));
+    let pending_internet_offer: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let active_pairing: Arc<Mutex<Option<(PairingToken, u64)>>> = Arc::new(Mutex::new(None));
     let visibility_atomic = Arc::new(AtomicI32::new(0));
     let conflict_atomic = Arc::new(AtomicI32::new(1));
@@ -531,6 +731,358 @@ fn android_main(app: slint::android::AndroidApp) {
             }
         }
     };
+
+    // Internet (WebRTC / Cloudflare TURN relay) transfer session.
+    // Received files are staged internally under `internet_stage/stage_<id>`
+    // when a custom SAF destination is active, then exported to the chosen
+    // folder — mirroring the LAN receive path.
+    let custom_dest = Arc::new(AtomicI32::new(
+        if jni_bridge::get_saved_dest_label().is_some() { 1 } else { 0 },
+    ));
+    let internet_stage_root = recv_dir.join("internet_stage");
+    let _ = std::fs::create_dir_all(&internet_stage_root);
+    let (internet_tx, internet_rx) = mpsc::unbounded_channel::<InternetEvent>();
+    let internet = {
+        let initial_conflict = conflict_from_index(conflict_atomic.load(Ordering::SeqCst));
+        let cfg = InternetConfig {
+            device_name: device_name.clone(),
+            dest_dir: recv_dir.clone(),
+            conflict_policy: initial_conflict,
+            engine: EngineConfig {
+                conflict_policy: initial_conflict,
+                ..EngineConfig::default()
+            },
+        };
+        let _guard = rt.enter();
+        InternetHandle::start(Arc::clone(&store), cfg, internet_tx)
+    };
+    let internet_service_guard: Arc<Mutex<Option<ServiceGuard>>> =
+        Arc::new(Mutex::new(None));
+    {
+        let (ui_ev_tx, ui_ev_rx) = std::sync::mpsc::channel::<InternetEvent>();
+        let mut rx = internet_rx;
+        rt.spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                if ui_ev_tx.send(ev).is_err() {
+                    break;
+                }
+            }
+        });
+        let weak = ui.as_weak();
+        let weak_apply = weak.clone();
+        let toast = show_toast.clone();
+        let pending = Arc::clone(&pending_internet_offer);
+        let svc_counter = Arc::clone(&active_transfers);
+        let svc_guard = Arc::clone(&internet_service_guard);
+        let stage_root_ev = internet_stage_root.clone();
+        let rt_export = Arc::clone(&rt);
+        let apply = move |ui: &MainWindow, ev: InternetEvent| match ev {
+            InternetEvent::Hosting { pin } => {
+                ui.set_internet_hosting(true);
+                ui.set_internet_code(pin.clone().into());
+                ui.set_internet_connected(false);
+                ui.set_internet_peer("".into());
+                ui.set_internet_path("".into());
+                if let Ok(mut g) = svc_guard.lock()
+                    && g.is_none()
+                {
+                    *g = Some(ServiceGuard::acquire(Arc::clone(&svc_counter)));
+                }
+                toast(format!("Internet code {pin} ready"));
+            }
+            InternetEvent::Joining { pin } => {
+                ui.set_internet_hosting(false);
+                ui.set_internet_code("----".into());
+                ui.set_internet_connected(false);
+                ui.set_internet_peer("".into());
+                ui.set_internet_path("".into());
+                ui.set_internet_status(format!("Connecting to {pin}...").into());
+            }
+            InternetEvent::Connected { peer_name } => {
+                ui.set_internet_connected(true);
+                ui.set_internet_peer(peer_name.into());
+                ui.set_internet_path("".into());
+                ui.set_active_screen(1);
+                if let Ok(mut g) = svc_guard.lock()
+                    && g.is_none()
+                {
+                    *g = Some(ServiceGuard::acquire(Arc::clone(&svc_counter)));
+                }
+            }
+            InternetEvent::ConnectionPath { relayed } => {
+                ui.set_internet_path(
+                    if relayed { "Relay (TURN)" } else { "Direct" }.into(),
+                );
+            }
+            InternetEvent::Status(s) => ui.set_internet_status(s.into()),
+            InternetEvent::Notice(s) => toast(s),
+            InternetEvent::Error(s) => {
+                if !ui.get_internet_connected() {
+                    ui.set_internet_status(s.clone().into());
+                }
+                toast(s);
+            }
+            InternetEvent::IncomingOffer {
+                id,
+                name,
+                rel_path,
+                size,
+                mime: _,
+                peer_name,
+            } => {
+                if let Ok(mut g) = pending.lock() {
+                    *g = Some(id);
+                }
+                let display = if rel_path.is_empty() {
+                    name.clone()
+                } else {
+                    rel_path
+                };
+                let summary = format!(
+                    "{peer_name} wants to send {display} over the internet ({}). Accept and save?",
+                    format_bytes(size)
+                );
+                ui.set_pending_incoming(true);
+                ui.set_pending_incoming_summary(summary.into());
+                ui.set_incoming_status("Internet transfer waiting for your approval...".into());
+                ui.set_active_screen(2);
+                jni_bridge::show_notification(
+                    "Incoming internet transfer",
+                    &format!("{peer_name} wants to send {name}"),
+                );
+                toast(format!("Incoming internet file: {name}"));
+            }
+            InternetEvent::IncomingResolved {
+                id,
+                accepted,
+                message,
+            } => {
+                let was_pending = pending
+                    .lock()
+                    .ok()
+                    .and_then(|mut g| {
+                        if g.as_deref() == Some(id.as_str()) {
+                            g.take()
+                        } else {
+                            None
+                        }
+                    })
+                    .is_some();
+                if was_pending {
+                    ui.set_pending_incoming(false);
+                }
+                ui.set_incoming_status(message.clone().into());
+                if accepted {
+                    ui.set_active_screen(4);
+                    toast(format!("Receiving over internet: {message}"));
+                } else if was_pending {
+                    toast(message);
+                }
+            }
+            InternetEvent::Progress(p) => {
+                update_transfer_model(ui, &p.snapshot, &p.title, &p.peer_name, false);
+            }
+            InternetEvent::FileSaved {
+                transfer_id,
+                name,
+                path,
+                verified,
+                bytes,
+            } => {
+                let stage_dir = stage_root_ev.join(format!("stage_{transfer_id}"));
+                if path.starts_with(&stage_dir) {
+                    // Export the completed file to the user's SAF folder off
+                    // the UI thread; Kotlin removes the staging dir on success.
+                    let export_dir = stage_dir.clone();
+                    let weak_export = weak_apply.clone();
+                    rt_export.spawn_blocking(move || {
+                        let ok = jni_bridge::export_received_dir(&export_dir);
+                        if !ok {
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak_export.upgrade() {
+                                    ui.set_toast_text(
+                                        "Could not save to chosen folder; kept in app storage"
+                                            .into(),
+                                    );
+                                }
+                            });
+                        }
+                    });
+                }
+                ui.set_incoming_status(
+                    format!(
+                        "{} {name} ({})",
+                        if verified { "Verified & saved" } else { "Saved" },
+                        format_bytes(bytes)
+                    )
+                    .into(),
+                );
+                jni_bridge::show_notification(
+                    "File received over internet",
+                    &format!("{name} ({})", format_bytes(bytes)),
+                );
+            }
+            InternetEvent::HistoryChanged => {
+                ui.invoke_refresh_history_clicked();
+            }
+            InternetEvent::Disconnected { reason } => {
+                let was_connected = ui.get_internet_connected();
+                if let Ok(mut g) = pending.lock()
+                    && g.take().is_some()
+                {
+                    ui.set_pending_incoming(false);
+                }
+                ui.set_internet_connected(false);
+                ui.set_internet_peer("".into());
+                ui.set_internet_path("".into());
+                if ui.get_internet_hosting() {
+                    let code = ui.get_internet_code().to_string();
+                    ui.set_internet_status(
+                        format!(
+                            "{reason}. Still hosting code {code} — waiting for another device..."
+                        )
+                        .into(),
+                    );
+                } else {
+                    ui.set_internet_hosting(false);
+                    ui.set_internet_code("----".into());
+                    if let Ok(mut g) = svc_guard.lock() {
+                        let _ = g.take();
+                    }
+                    if was_connected {
+                        ui.set_internet_status(format!("Disconnected: {reason}").into());
+                        toast(format!("Internet disconnected: {reason}"));
+                    }
+                }
+            }
+            InternetEvent::Stopped => {
+                if let Ok(mut g) = pending.lock()
+                    && g.take().is_some()
+                {
+                    ui.set_pending_incoming(false);
+                }
+                ui.set_internet_hosting(false);
+                ui.set_internet_connected(false);
+                ui.set_internet_code("----".into());
+                ui.set_internet_peer("".into());
+                ui.set_internet_path("".into());
+                ui.set_internet_status("Not connected".into());
+                if let Ok(mut g) = svc_guard.lock() {
+                    let _ = g.take();
+                }
+            }
+        };
+        let timer = Rc::new(slint::Timer::default());
+        timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(40),
+            move || {
+                while let Ok(ev) = ui_ev_rx.try_recv() {
+                    if let Some(ui) = weak.upgrade() {
+                        apply(&ui, ev);
+                    }
+                }
+            },
+        );
+        std::mem::forget(timer);
+    }
+    {
+        let weak = ui.as_weak();
+        let handle = internet.clone();
+        let toast = show_toast.clone();
+        ui.on_internet_host_clicked(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_internet_hosting(true);
+                ui.set_internet_code("----".into());
+                ui.set_internet_connected(false);
+                ui.set_internet_peer("".into());
+                ui.set_internet_path("".into());
+                ui.set_internet_status("Registering your 4-digit internet code...".into());
+            }
+            handle.host();
+            toast("Starting internet host...".into());
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let handle = internet.clone();
+        let toast = show_toast.clone();
+        ui.on_internet_join_clicked(move |raw| {
+            let code = raw.trim().to_owned();
+            if code.len() != 4 || !code.bytes().all(|b| b.is_ascii_digit()) {
+                toast("Enter a 4-digit internet code".into());
+                return;
+            }
+            if let Some(ui) = weak.upgrade() {
+                ui.set_internet_hosting(false);
+                ui.set_internet_code("----".into());
+                ui.set_internet_connected(false);
+                ui.set_internet_peer("".into());
+                ui.set_internet_path("".into());
+                ui.set_internet_status(format!("Connecting to {code}...").into());
+            }
+            handle.join(code.clone());
+            toast(format!("Connecting to internet code {code}..."));
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let handle = internet.clone();
+        let pending = Arc::clone(&pending_internet_offer);
+        let toast = show_toast.clone();
+        ui.on_internet_stop_clicked(move || {
+            handle.stop();
+            if let Ok(mut g) = pending.lock()
+                && g.take().is_some()
+                && let Some(ui) = weak.upgrade()
+            {
+                ui.set_pending_incoming(false);
+            }
+            if let Some(ui) = weak.upgrade() {
+                ui.set_internet_hosting(false);
+                ui.set_internet_connected(false);
+                ui.set_internet_code("----".into());
+                ui.set_internet_peer("".into());
+                ui.set_internet_path("".into());
+                ui.set_internet_status("Not connected".into());
+            }
+            toast("Stopped internet session".into());
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let toast = show_toast.clone();
+        ui.on_internet_copy_code_clicked(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let pin = ui.get_internet_code().to_string();
+            if pin.trim().is_empty() || pin == "----" {
+                toast("Host an internet code first".into());
+                return;
+            }
+            jni_bridge::copy_to_clipboard(&pin);
+            toast(format!("Copied internet code {pin}"));
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let handle = internet.clone();
+        let sel = Arc::clone(&selected_paths);
+        let toast = show_toast.clone();
+        ui.on_send_internet_clicked(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let sources = sel.lock().map(|l| l.clone()).unwrap_or_default();
+            if sources.is_empty() {
+                toast("Select at least one file or folder first".into());
+                return;
+            }
+            if !ui.get_internet_connected() {
+                toast("Connect over the internet first".into());
+                return;
+            }
+            ui.set_active_screen(4);
+            handle.send_files(sources);
+        });
+    }
 
     // Receive picked SAF paths streamed from Kotlin on a background thread.
     {
@@ -564,8 +1116,15 @@ fn android_main(app: slint::android::AndroidApp) {
         let (dest_tx, mut dest_rx) = mpsc::unbounded_channel::<String>();
         jni_bridge::set_dest_sender(dest_tx);
         let weak = ui.as_weak();
+        let custom = Arc::clone(&custom_dest);
+        let net = internet.clone();
+        let recv_placeholder = recv_dir.clone();
+        let conflict = Arc::clone(&conflict_atomic);
         rt.spawn(async move {
             while let Some(label) = dest_rx.recv().await {
+                custom.store(1, Ordering::SeqCst);
+                let policy = conflict_from_index(conflict.load(Ordering::SeqCst));
+                net.update_config(recv_placeholder.clone(), policy);
                 let w = weak.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = w.upgrade() {
@@ -600,7 +1159,7 @@ fn android_main(app: slint::android::AndroidApp) {
     {
         let weak = ui.as_weak();
         let id = identity.clone();
-        let dev_name = device_name.clone();
+        let dev_name_state = Arc::clone(&device_name_state);
         let store_rx = Arc::clone(&store);
         let dest_rx = recv_dir.clone();
         let port_state = Arc::clone(&listen_port_state);
@@ -613,10 +1172,21 @@ fn android_main(app: slint::android::AndroidApp) {
         let svc_counter = Arc::clone(&active_transfers);
 
         rt.spawn(async move {
-            let Ok(ep) = bind_server(SocketAddr::from(([0, 0, 0, 0], 0)), &id) else {
-                return;
+            let ep = match bind_server_preferred(&id) {
+                Ok(e) => e,
+                Err(err) => {
+                    jni_bridge::log(&format!("listener bind failed: {err}"));
+                    let msg = format!("Listener error: {err}");
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            ui.set_listen_addr(msg.into());
+                        }
+                    });
+                    return;
+                }
             };
             let local_port = ep.local_addr().map(|a| a.port()).unwrap_or(0);
+            jni_bridge::log(&format!("LAN listener bound on UDP port {local_port}"));
             if let Ok(mut p) = port_state.lock() {
                 *p = local_port;
             }
@@ -625,7 +1195,11 @@ fn android_main(app: slint::android::AndroidApp) {
                 None => format!("0.0.0.0:{local_port}"),
             };
             let short_id: String = id.fingerprint_hex().chars().take(8).collect();
-            if let Ok((daemon, _name)) = discovery::advertise(&dev_name, &short_id, local_port)
+            let current_name = dev_name_state
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_else(|_| "Android Phone".to_owned());
+            if let Ok((daemon, _name)) = discovery::advertise(&current_name, &short_id, local_port)
                 && let Ok(mut g) = mdns_slot.lock()
             {
                 *g = Some(daemon);
@@ -645,7 +1219,10 @@ fn android_main(app: slint::android::AndroidApp) {
                 let approval_conn = Arc::clone(&approval_slot);
                 let pairing_conn = Arc::clone(&pairing_slot);
                 let id_conn = id.clone();
-                let name_conn = dev_name.clone();
+                let name_conn = dev_name_state
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_else(|_| "Android Phone".to_owned());
                 let vis_conn = Arc::clone(&vis_rx);
                 let conflict_conn = Arc::clone(&conflict_rx);
                 let ctrls_conn = Arc::clone(&ctrls_rx);
@@ -654,22 +1231,47 @@ fn android_main(app: slint::android::AndroidApp) {
                 tokio::spawn(async move {
                     let Ok(conn) = incoming.await else { return };
                     let peer_addr = conn.remote_address().to_string();
+                    jni_bridge::log(&format!("incoming QUIC connection from {peer_addr}"));
 
                     if vis_conn.load(Ordering::SeqCst) == 2 {
+                        jni_bridge::log("connection rejected: visibility is Hidden");
                         conn.close(2u32.into(), b"hidden");
                         return;
                     }
 
-                    let Ok((mut send, mut recv)) = conn.accept_bi().await else {
-                        return;
+                    let (mut send, mut recv) = match conn.accept_bi().await {
+                        Ok(s) => s,
+                        Err(err) => {
+                            jni_bridge::log(&format!("accept_bi failed from {peer_addr}: {err}"));
+                            let weak_err = weak_conn.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak_err.upgrade() {
+                                    ui.set_incoming_status(
+                                        "Incoming connection closed before offer.".into(),
+                                    );
+                                }
+                            });
+                            return;
+                        }
                     };
 
                     let cfg = EngineConfig {
                         conflict_policy: conflict_from_index(conflict_conn.load(Ordering::SeqCst)),
                         ..EngineConfig::default()
                     };
-                    let Ok(first_msg) = read_frame_with_limit(&mut recv, cfg.max_frame_payload_len).await else {
-                        return;
+                    let first_msg = match read_frame_with_limit(&mut recv, cfg.max_frame_payload_len).await {
+                        Ok(m) => m,
+                        Err(err) => {
+                            jni_bridge::log(&format!("reading first frame failed: {err}"));
+                            let weak_err = weak_conn.clone();
+                            let msg = format!("Incoming offer error: {err}");
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak_err.upgrade() {
+                                    ui.set_incoming_status(msg.into());
+                                }
+                            });
+                            return;
+                        }
                     };
 
                     match first_msg {
@@ -745,12 +1347,25 @@ fn android_main(app: slint::android::AndroidApp) {
                             total_bytes,
                             chunk_size,
                         } => {
+                            jni_bridge::log(&format!(
+                                "BatchOffer received: tx={transfer_id} from {sender_name} ({peer_addr}) files={total_files} entries={total_entries} dirs={total_dirs} bytes={total_bytes} chunk={chunk_size}"
+                            ));
                             let (atx, arx) = tokio::sync::oneshot::channel::<bool>();
                             if let Ok(mut slot) = approval_conn.lock() {
                                 *slot = Some(atx);
                             }
+                            let low_space_warn = jni_bridge::get_available_disk_bytes(&dest_conn.to_string_lossy())
+                                .filter(|free| *free < total_bytes)
+                                .map(|free| {
+                                    format!(
+                                        "\nWarning: Low storage ({} free, need {}).",
+                                        format_bytes(free),
+                                        format_bytes(total_bytes)
+                                    )
+                                })
+                                .unwrap_or_default();
                             let summary_prompt = format!(
-                                "{sender_name} ({peer_addr}) wants to send {total_files} file(s) ({}). Accept and save?",
+                                "{sender_name} ({peer_addr}) wants to send {total_files} file(s) ({}). Accept and save?{low_space_warn}",
                                 format_bytes(total_bytes)
                             );
                             jni_bridge::show_notification(
@@ -955,6 +1570,7 @@ fn android_main(app: slint::android::AndroidApp) {
     {
         let weak = ui.as_weak();
         let cache = Arc::clone(&discovered_cache);
+        let dd_peer = data_dir.clone();
         ui.on_select_peer(move |id| {
             let Some(ui) = weak.upgrade() else { return };
             if let Ok(list) = cache.lock()
@@ -967,8 +1583,17 @@ fn android_main(app: slint::android::AndroidApp) {
                     .find(|a| a.is_ipv4())
                     .or_else(|| peer.addrs.first())
                 {
-                    ui.set_target_addr(addr.to_string().into());
-                    ui.set_pair_target_addr(addr.to_string().into());
+                    let addr_s = addr.to_string();
+                    ui.set_target_addr(addr_s.clone().into());
+                    ui.set_pair_target_addr(addr_s.clone().into());
+                    save_last_peer(
+                        &dd_peer,
+                        &LastPeer {
+                            label: peer.display_name.clone(),
+                            addr: addr_s,
+                            fingerprint: String::new(),
+                        },
+                    );
                 }
             }
         });
@@ -1021,6 +1646,7 @@ fn android_main(app: slint::android::AndroidApp) {
         let rt_send = Arc::clone(&rt);
         let svc_counter = Arc::clone(&active_transfers);
         let toast = show_toast.clone();
+        let net = internet.clone();
         ui.on_send_clicked(move || {
             let Some(ui) = weak.upgrade() else { return };
             let addr_str = ui.get_target_addr().to_string();
@@ -1033,10 +1659,23 @@ fn android_main(app: slint::android::AndroidApp) {
                 toast("Select at least one file or folder first".into());
                 return;
             }
+            // When connected over the internet and no valid LAN address is
+            // filled in, the main Send button sends over WebRTC/TURN.
+            if ui.get_internet_connected() && addr_str.trim().parse::<SocketAddr>().is_err() {
+                ui.set_active_screen(4);
+                net.send_files(sources);
+                return;
+            }
             let addr: SocketAddr = match addr_str.trim().parse() {
                 Ok(a) => a,
                 Err(_) => {
-                    toast("Enter a valid recipient IP:port".into());
+                    if addr_str.trim().is_empty() {
+                        ui.set_active_screen(0);
+                        toast("Select a device first".into());
+                    } else {
+                        ui.set_show_manual_addr(true);
+                        toast("Check IP:port under Advanced".into());
+                    }
                     return;
                 }
             };
@@ -1166,8 +1805,9 @@ fn android_main(app: slint::android::AndroidApp) {
         let weak = ui.as_weak();
         let ctrls = Arc::clone(&controls_map);
         let toast = show_toast.clone();
+        let net = internet.clone();
         ui.on_transfer_action(move |id, action| {
-            if let Ok(map) = ctrls.lock()
+            let handled_lan = if let Ok(map) = ctrls.lock()
                 && let Some(ctrl) = map.get(id.as_str())
             {
                 match action.as_str() {
@@ -1224,6 +1864,69 @@ fn android_main(app: slint::android::AndroidApp) {
                     }
                     _ => {}
                 }
+                true
+            } else {
+                false
+            };
+            if handled_lan {
+                return;
+            }
+            // Not a LAN row: route to the internet (WebRTC) session.
+            let Some(act) = InternetAction::parse(action.as_str()) else {
+                return;
+            };
+            match act {
+                InternetAction::Pause => {
+                    net.action(id.clone(), act);
+                    if let Some(ui) = weak.upgrade() {
+                        let model = ui.get_transfers();
+                        for i in 0..model.row_count() {
+                            if let Some(mut row) = model.row_data(i)
+                                && row.id == id
+                            {
+                                row.state = "paused".into();
+                                row.state_label = "Paused".into();
+                                row.state_icon = "pause".into();
+                                row.speed_label = "Paused".into();
+                                row.eta_label = "—".into();
+                                model.set_row_data(i, row);
+                                break;
+                            }
+                        }
+                    }
+                    toast("Paused internet transfer".into());
+                }
+                InternetAction::Resume => {
+                    net.action(id.clone(), act);
+                    if let Some(ui) = weak.upgrade() {
+                        let model = ui.get_transfers();
+                        for i in 0..model.row_count() {
+                            if let Some(mut row) = model.row_data(i)
+                                && row.id == id
+                            {
+                                row.state = "transferring".into();
+                                row.state_label = "Transferring".into();
+                                row.state_icon = "send".into();
+                                row.speed_label = "Resuming…".into();
+                                model.set_row_data(i, row);
+                                break;
+                            }
+                        }
+                    }
+                    toast("Resumed internet transfer".into());
+                }
+                InternetAction::Cancel => {
+                    net.action(id.clone(), act);
+                    if let Some(ui) = weak.upgrade() {
+                        let model = ui.get_transfers();
+                        let kept: Vec<TransferItem> = (0..model.row_count())
+                            .filter_map(|i| model.row_data(i))
+                            .filter(|row| row.id != id)
+                            .collect();
+                        ui.set_transfers(ModelRc::from(Rc::new(VecModel::from(kept))));
+                    }
+                    toast("Cancelled internet transfer".into());
+                }
             }
         });
     }
@@ -1231,7 +1934,27 @@ fn android_main(app: slint::android::AndroidApp) {
     // Incoming Accept / Decline
     {
         let slot = Arc::clone(&pending_approval);
+        let net_offer = Arc::clone(&pending_internet_offer);
+        let net = internet.clone();
+        let custom = Arc::clone(&custom_dest);
+        let stage_root = internet_stage_root.clone();
+        let recv = recv_dir.clone();
+        let conflict = Arc::clone(&conflict_atomic);
+        let toast = show_toast.clone();
         ui.on_accept_incoming_clicked(move || {
+            let offering = net_offer.lock().ok().and_then(|g| g.clone());
+            if let Some(id) = offering {
+                let policy = conflict_from_index(conflict.load(Ordering::SeqCst));
+                let dest = if custom.load(Ordering::SeqCst) != 0 {
+                    stage_root.join(format!("stage_{id}"))
+                } else {
+                    recv.clone()
+                };
+                net.update_config(dest, policy);
+                net.respond_offer(id, true);
+                toast("Accepting internet transfer…".into());
+                return;
+            }
             if let Ok(mut g) = slot.lock()
                 && let Some(tx) = g.take()
             {
@@ -1241,7 +1964,16 @@ fn android_main(app: slint::android::AndroidApp) {
     }
     {
         let slot = Arc::clone(&pending_approval);
+        let net_offer = Arc::clone(&pending_internet_offer);
+        let net = internet.clone();
+        let toast = show_toast.clone();
         ui.on_decline_incoming_clicked(move || {
+            let offering = net_offer.lock().ok().and_then(|g| g.clone());
+            if let Some(id) = offering {
+                net.respond_offer(id, false);
+                toast("Declined internet transfer".into());
+                return;
+            }
             if let Ok(mut g) = slot.lock()
                 && let Some(tx) = g.take()
             {
@@ -1254,7 +1986,7 @@ fn android_main(app: slint::android::AndroidApp) {
     {
         let weak = ui.as_weak();
         let id = identity.clone();
-        let name = device_name.clone();
+        let name_state = Arc::clone(&device_name_state);
         let port_state = Arc::clone(&listen_port_state);
         let pairing_slot = Arc::clone(&active_pairing);
         let toast = show_toast.clone();
@@ -1266,6 +1998,10 @@ fn android_main(app: slint::android::AndroidApp) {
             } else {
                 vec![]
             };
+            let name = name_state
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_else(|_| "Android Phone".to_owned());
             if let Ok((offer, tok, pin)) = QrPairingOffer::create_with_pin(&name, &id.fingerprint, addrs, DEFAULT_PAIR_TTL_SECS)
                 && let Some(ui) = weak.upgrade()
             {
@@ -1306,7 +2042,7 @@ fn android_main(app: slint::android::AndroidApp) {
     {
         let weak = ui.as_weak();
         let id = identity.clone();
-        let name = device_name.clone();
+        let name_state = Arc::clone(&device_name_state);
         let st = Arc::clone(&store);
         let rt_pair = Arc::clone(&rt);
         let toast = show_toast.clone();
@@ -1371,7 +2107,10 @@ fn android_main(app: slint::android::AndroidApp) {
             });
             let weak_bg = weak.clone();
             let id_bg = id.clone();
-            let name_bg = name.clone();
+            let name_bg = name_state
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_else(|_| "Android Phone".to_owned());
             let st_bg = Arc::clone(&st);
             let self_short_id: String = id.fingerprint_hex().chars().take(8).collect();
             rt_pair.spawn(async move {
@@ -1592,7 +2331,7 @@ fn android_main(app: slint::android::AndroidApp) {
         let vis = Arc::clone(&visibility_atomic);
         let mdns_slot = Arc::clone(&mdns_handle);
         let id = identity.clone();
-        let dev_name = device_name.clone();
+        let dev_name_state = Arc::clone(&device_name_state);
         let port_state = Arc::clone(&listen_port_state);
         let toast = show_toast.clone();
         ui.on_cycle_visibility(move || {
@@ -1612,6 +2351,10 @@ fn android_main(app: slint::android::AndroidApp) {
                     let port = port_state.lock().map(|p| *p).unwrap_or(0);
                     if port > 0 {
                         let short_id: String = id.fingerprint_hex().chars().take(8).collect();
+                        let dev_name = dev_name_state
+                            .lock()
+                            .map(|s| s.clone())
+                            .unwrap_or_else(|_| "Android Phone".to_owned());
                         if let Ok((d, _)) = discovery::advertise(&dev_name, &short_id, port) {
                             *g = Some(d);
                         }
@@ -1627,9 +2370,157 @@ fn android_main(app: slint::android::AndroidApp) {
         });
     }
     {
+        let weak = ui.as_weak();
+        let dev_name_state = Arc::clone(&device_name_state);
+        let data_dir_save = data_dir.clone();
+        let mdns_slot = Arc::clone(&mdns_handle);
+        let id = identity.clone();
+        let port_state = Arc::clone(&listen_port_state);
+        let vis = Arc::clone(&visibility_atomic);
+        let inet_name = internet.clone();
+        let toast = show_toast.clone();
+        ui.on_device_name_changed(move |raw| {
+            let cleaned = sanitize_device_name(&raw);
+            if cleaned.is_empty() {
+                toast("Device name cannot be empty".into());
+                return;
+            }
+            if let Err(err) = save_device_name(&data_dir_save, &cleaned) {
+                toast(format!("Failed to save name: {err}"));
+                return;
+            }
+            if let Ok(mut g) = dev_name_state.lock() {
+                *g = cleaned.clone();
+            }
+            inet_name.set_device_name(cleaned.clone());
+            if let Some(ui) = weak.upgrade() {
+                ui.set_device_name(cleaned.clone().into());
+                ui.set_device_name_draft(cleaned.clone().into());
+            }
+            if vis.load(Ordering::SeqCst) != 2 {
+                let port = port_state.lock().map(|p| *p).unwrap_or(0);
+                if port > 0
+                    && let Ok(mut g) = mdns_slot.lock()
+                {
+                    if let Some(old) = g.take() {
+                        let _ = old.shutdown();
+                    }
+                    let short_id: String = id.fingerprint_hex().chars().take(8).collect();
+                    if let Ok((d, _)) = discovery::advertise(&cleaned, &short_id, port) {
+                        *g = Some(d);
+                    }
+                }
+            }
+            toast(format!("Device name saved: {cleaned}"));
+        });
+    }
+    {
         let conflict = Arc::clone(&conflict_atomic);
+        let net = internet.clone();
+        let custom = Arc::clone(&custom_dest);
+        let stage_root = internet_stage_root.clone();
+        let recv = recv_dir.clone();
         ui.on_conflict_changed(move |idx| {
             conflict.store(idx, Ordering::SeqCst);
+            // Non-custom destinations use the internal receive dir directly.
+            // Custom SAF destinations get a fresh per-file stage at accept.
+            let dest = if custom.load(Ordering::SeqCst) != 0 {
+                stage_root.clone()
+            } else {
+                recv.clone()
+            };
+            net.update_config(dest, conflict_from_index(idx));
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let toast = show_toast.clone();
+        ui.on_clear_finished_transfers(move || {
+            if let Some(ui) = weak.upgrade() {
+                let model = ui.get_transfers();
+                let total = model.row_count();
+                let kept: Vec<TransferItem> = (0..total)
+                    .filter_map(|i| model.row_data(i))
+                    .filter(|row| {
+                        matches!(
+                            row.state.as_str(),
+                            "connecting"
+                                | "waiting"
+                                | "transferring"
+                                | "paused"
+                                | "resuming"
+                                | "verifying"
+                        )
+                    })
+                    .collect();
+                let removed = total.saturating_sub(kept.len());
+                ui.set_transfers(ModelRc::from(Rc::new(VecModel::from(kept))));
+                if removed > 0 {
+                    toast(format!("Cleared {removed} finished transfer(s)"));
+                } else {
+                    toast("No finished transfers to clear".into());
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_dismiss_transfer(move |id| {
+            if let Some(ui) = weak.upgrade() {
+                let model = ui.get_transfers();
+                let kept: Vec<TransferItem> = (0..model.row_count())
+                    .filter_map(|i| model.row_data(i))
+                    .filter(|row| row.id != id)
+                    .collect();
+                ui.set_transfers(ModelRc::from(Rc::new(VecModel::from(kept))));
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let sel = Arc::clone(&selected_paths);
+        let dd_clip = data_dir.clone();
+        let toast = show_toast.clone();
+        ui.on_add_clipboard_clicked(move || {
+            let text = jni_bridge::get_clipboard_text();
+            if text.trim().is_empty() {
+                toast("Clipboard has no text to add".into());
+                return;
+            }
+            let dir = dd_clip.join("clipboard-shares");
+            if let Err(err) = std::fs::create_dir_all(&dir) {
+                toast(format!("Failed to prepare clipboard text: {err}"));
+                return;
+            }
+            let ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let path = dir.join(format!("shared-text-{ts}.txt"));
+            if let Err(err) = std::fs::write(&path, text.as_bytes()) {
+                toast(format!("Failed to save clipboard text: {err}"));
+                return;
+            }
+            if let Ok(mut list) = sel.lock() {
+                list.push(path);
+                if let Some(ui) = weak.upgrade() {
+                    rebuild_selected_files_ui(&ui, &list);
+                }
+            }
+            toast("Added clipboard text".into());
+        });
+    }
+    {
+        let toast = show_toast.clone();
+        ui.on_request_battery_opt_clicked(move || {
+            jni_bridge::request_battery_opt();
+            toast("Opening battery optimization setting…".into());
+        });
+    }
+    {
+        let toast = show_toast.clone();
+        ui.on_retry_transfer(move |_id| {
+            toast("Re-select files to retry on Android".into());
         });
     }
     {

@@ -73,6 +73,15 @@ impl TransferState {
     }
 }
 
+/// Per-file progress item inside a batch transfer snapshot.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileProgressItem {
+    pub name: String,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub state: String, // "queued" | "active" | "done" | "skipped"
+}
+
 /// Coalesced progress snapshot emitted to UI / CLI at 4–10 Hz.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProgressSnapshot {
@@ -85,6 +94,8 @@ pub struct ProgressSnapshot {
     pub bytes_total: u64,
     pub bytes_per_sec: f64,
     pub eta_seconds: Option<u64>,
+    #[serde(default)]
+    pub files: Vec<FileProgressItem>,
 }
 
 /// Throttled progress reporter that prevents flooding the UI thread.
@@ -98,6 +109,7 @@ pub struct ProgressReporter {
     pub bytes_total: u64,
     pub files_done: u64,
     pub bytes_done: u64,
+    pub files: Vec<FileProgressItem>,
 }
 
 impl ProgressReporter {
@@ -118,6 +130,25 @@ impl ProgressReporter {
             bytes_total,
             files_done: 0,
             bytes_done: 0,
+            files: Vec::new(),
+        }
+    }
+
+    pub fn set_files(&mut self, files: Vec<FileProgressItem>) {
+        self.files = files;
+    }
+
+    pub fn update_file(&mut self, index: usize, bytes_done: u64, state: &str) {
+        if let Some(item) = self.files.get_mut(index) {
+            item.bytes_done = bytes_done.min(item.bytes_total);
+            item.state = state.to_owned();
+        }
+    }
+
+    pub fn add_file_bytes(&mut self, index: usize, delta: u64) {
+        if let Some(item) = self.files.get_mut(index) {
+            item.bytes_done = item.bytes_done.saturating_add(delta).min(item.bytes_total);
+            item.state = "active".to_owned();
         }
     }
 
@@ -154,6 +185,7 @@ impl ProgressReporter {
             bytes_total: self.bytes_total,
             bytes_per_sec: bps,
             eta_seconds,
+            files: self.files.clone(),
         });
     }
 }

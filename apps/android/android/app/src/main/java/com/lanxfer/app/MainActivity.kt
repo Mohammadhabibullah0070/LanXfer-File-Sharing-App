@@ -15,8 +15,13 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.os.StatFs
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.provider.Settings
+import android.util.Log
+import android.view.WindowManager
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -42,6 +47,44 @@ class MainActivity : NativeActivity() {
         super.onCreate(savedInstanceState)
         requestLanPermissions()
         ensureNotifyChannel()
+        handleShareIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    private fun handleShareIntent(intent: Intent?) {
+        val act = intent?.action ?: return
+        if (act != Intent.ACTION_SEND && act != Intent.ACTION_SEND_MULTIPLE) return
+        Thread {
+            val uris = mutableListOf<Uri>()
+            if (act == Intent.ACTION_SEND) {
+                @Suppress("DEPRECATION")
+                val u = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                if (u != null) uris.add(u)
+            } else {
+                @Suppress("DEPRECATION")
+                val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                }
+                if (list != null) uris.addAll(list)
+            }
+            if (uris.isNotEmpty()) {
+                val staged = stageFileUris(uris)
+                if (staged.isNotEmpty()) {
+                    nativeOnPickedPaths(staged.joinToString("\n"))
+                }
+            }
+        }.start()
     }
 
     override fun onResume() {
@@ -257,6 +300,7 @@ class MainActivity : NativeActivity() {
     @Suppress("unused")
     fun startTransferService() {
         runOnUiThread {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             val intent = Intent(this, TransferService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent)
@@ -269,8 +313,60 @@ class MainActivity : NativeActivity() {
     @Suppress("unused")
     fun stopTransferService() {
         runOnUiThread {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             stopService(Intent(this, TransferService::class.java))
         }
+    }
+
+    @Suppress("unused")
+    fun getAvailableDiskBytes(path: String): Long {
+        return try {
+            val f = File(path)
+            val target = if (f.exists()) f else (f.parentFile ?: filesDir)
+            val stat = StatFs(target.absolutePath)
+            stat.availableBytes
+        } catch (_: Exception) {
+            -1L
+        }
+    }
+
+    @Suppress("unused")
+    fun getClipboardText(): String {
+        return try {
+            val cm = getSystemService(ClipboardManager::class.java) ?: return ""
+            val item = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0) ?: return ""
+            item.coerceToText(this)?.toString() ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    @Suppress("unused")
+    fun requestBatteryOptimizationExemption() {
+        runOnUiThread {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    val pm = getSystemService(PowerManager::class.java)
+                    if (pm != null && pm.isIgnoringBatteryOptimizations(packageName)) {
+                        return@runOnUiThread
+                    }
+                    val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                    startActivity(intent)
+                }
+            } catch (_: Exception) {
+                try {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    @Suppress("unused")
+    fun logDebug(message: String) {
+        Log.d("LanXfer", message)
     }
 
     @Suppress("unused")

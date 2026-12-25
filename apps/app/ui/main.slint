@@ -11,13 +11,15 @@ import {
     SidebarNavItem,
     StatusBadge,
     TransferItem,
+    TransferFileItem,
     WarmCard,
 } from "components.slint";
 
-export { Tokens, PeerItem, FileRow, TransferItem, HistoryRow }
+export { Tokens, PeerItem, FileRow, TransferItem, TransferFileItem, HistoryRow }
 
 export component MainWindow inherits Window {
     title: "LanXfer";
+    icon: @image-url("../assets/lanxfer.png");
     min-width: 340px;
     min-height: 560px;
     preferred-width: 1120px;
@@ -29,12 +31,14 @@ export component MainWindow inherits Window {
     // 0=Home, 1=Send, 2=Incoming, 3=Pair, 4=Transfers, 5=History, 6=Settings
     in-out property <int> active-screen: 0;
     in-out property <string> device-name: "";
+    in-out property <string> device-name-draft: "";
     in property <string> device-fingerprint: "initializing...";
     in property <string> listen-addr: "starting...";
     in property <string> app-version: "0.1.0";
     in-out property <string> dest-dir: "";
     in-out property <int> conflict-index: 1; // 0=Ask, 1=Keep Both, 2=Skip, 3=Replace
     in-out property <int> visibility-index: 0; // 0=Everyone nearby, 1=Trusted only, 2=Hidden
+    in property <bool> show-battery-opt: false;
 
     // Live discovery (real mDNS)
     in property <string> discovery-state: "ready"; // ready|searching|empty
@@ -52,6 +56,7 @@ export component MainWindow inherits Window {
     // Send files
     in-out property <string> target-addr: "";
     in-out property <string> target-fingerprint: "";
+    in-out property <bool> show-manual-addr: false;
     in property <string> selected-peer-label: "Manual address";
     in property <string> selection-summary: "No files or folders selected";
     in property <[FileRow]> selected-files: [];
@@ -60,6 +65,15 @@ export component MainWindow inherits Window {
     in property <bool> pending-incoming: false;
     in property <string> pending-incoming-summary: "";
     in property <string> incoming-status: "Listening for encrypted QUIC + TLS 1.3 transfers...";
+
+    // Internet (WebRTC / Cloudflare TURN relay) pairing
+    in property <string> internet-status: "Not connected";
+    in property <string> internet-code: "----";
+    in property <bool> internet-hosting: false;
+    in property <bool> internet-connected: false;
+    in property <string> internet-peer: "";
+    in property <string> internet-path: "";
+    in-out property <string> internet-code-input: "";
 
     // Live transfers & history (real SQLite + ProgressSnapshot)
     in property <[TransferItem]> transfers: [];
@@ -93,13 +107,24 @@ export component MainWindow inherits Window {
     callback open-receive-folder-clicked();
     callback revoke-device-clicked(string /* device_id */);
     callback transfer-action(string /* id */, string /* pause|resume|cancel */);
+    callback retry-transfer(string /* id */);
+    callback add-clipboard-clicked();
+    callback request-battery-opt-clicked();
+    callback clear-finished-transfers();
+    callback dismiss-transfer(string /* id */);
     callback refresh-history-clicked();
     callback clear-history-clicked();
     callback refresh-trusted-clicked();
     callback pick-dest-clicked();
     callback conflict-changed(int /* policy index */);
+    callback device-name-changed(string /* new_name */);
     callback cycle-visibility();
     callback dismiss-toast();
+    callback internet-host-clicked();
+    callback internet-join-clicked(string /* 4-digit code */);
+    callback internet-stop-clicked();
+    callback internet-copy-code-clicked();
+    callback send-internet-clicked();
 
     VerticalLayout {
         x: 0px;
@@ -167,30 +192,102 @@ export component MainWindow inherits Window {
 
                     Rectangle { vertical-stretch: 1; }
 
-                    // Clickable visibility card
-                    WarmCard {
-                        TouchArea {
+                    // Modern visibility control card
+                    Rectangle {
+                        property <color> vis-color: root.visibility-index == 0 ? Tokens.success
+                            : root.visibility-index == 1 ? Tokens.accent : Tokens.warning;
+                        property <color> vis-soft: root.visibility-index == 0 ? Tokens.success-soft
+                            : root.visibility-index == 1 ? Tokens.accent-soft : Tokens.warning-soft;
+
+                        border-radius: 16px;
+                        background: vis-touch.has-hover ? vis-soft : Tokens.surface;
+                        border-width: 1px;
+                        border-color: vis-touch.has-hover ? vis-color.with-alpha(0.65) : vis-color.with-alpha(0.32);
+
+                        vis-touch := TouchArea {
                             mouse-cursor: pointer;
                             clicked => { root.cycle-visibility(); }
                         }
+
                         VerticalLayout {
                             padding: 12px;
-                            spacing: 6px;
+                            spacing: 10px;
+
                             HorizontalLayout {
-                                spacing: 6px;
-                                StatusBadge {
-                                    icon: root.visibility-index == 2 ? "lock" : "eye";
-                                    label: root.visibility-index == 0 ? "Everyone nearby"
-                                        : root.visibility-index == 1 ? "Trusted only" : "Hidden";
-                                    tone: root.visibility-index == 0 ? "success"
-                                        : root.visibility-index == 1 ? "accent" : "warning";
+                                spacing: 10px;
+                                alignment: space-between;
+
+                                // Dual-ring live status indicator
+                                Rectangle {
+                                    width: 22px;
+                                    height: 22px;
+                                    border-radius: 11px;
+                                    background: vis-color.with-alpha(0.18);
+                                    y: (parent.height - self.height) / 2;
+
+                                    Rectangle {
+                                        width: 9px;
+                                        height: 9px;
+                                        border-radius: 4.5px;
+                                        background: vis-color;
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    spacing: 1px;
+
+                                    Text {
+                                        text: root.visibility-index == 0 ? "Everyone nearby"
+                                            : root.visibility-index == 1 ? "Trusted only" : "Hidden";
+                                        color: Tokens.text-primary;
+                                        font-size: Tokens.font-small;
+                                        font-weight: 700;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: root.visibility-index == 0 ? "Open on Wi-Fi • Tap to switch"
+                                            : root.visibility-index == 1 ? "Paired only • Tap to switch"
+                                            : "Invisible • Tap to switch";
+                                        color: Tokens.text-muted;
+                                        font-size: 10px;
+                                        overflow: elide;
+                                    }
+                                }
+
+                                // 3-dot segmented mode indicator
+                                VerticalLayout {
+                                    spacing: 3px;
+                                    alignment: center;
+                                    for mode-i in [0, 1, 2]: Rectangle {
+                                        width: 5px;
+                                        height: root.visibility-index == mode-i ? 10px : 5px;
+                                        border-radius: 2.5px;
+                                        background: root.visibility-index == mode-i ? vis-color : Tokens.border;
+                                    }
                                 }
                             }
-                            Text {
-                                text: root.device-name + "  •  " + root.listen-addr;
-                                color: Tokens.text-muted;
-                                font-size: Tokens.font-caption;
-                                overflow: elide;
+
+                            Rectangle {
+                                height: 1px;
+                                background: Tokens.border.with-alpha(0.7);
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Icon { name: "laptop"; size: 12px; tint: Tokens.text-muted; y: (parent.height - self.height) / 2; }
+                                Text {
+                                    text: root.device-name + "  •  " + root.listen-addr;
+                                    color: Tokens.text-muted;
+                                    font-size: Tokens.font-caption;
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
                     }
@@ -382,7 +479,7 @@ export component MainWindow inherits Window {
                                         HorizontalLayout {
                                             spacing: 8px; alignment: start;
                                             Text { text: peer.platform-label; color: Tokens.text-muted; font-size: Tokens.font-caption; vertical-alignment: center; overflow: elide; }
-                                            StatusBadge { icon: "dot"; label: peer.trust-label; tone: "neutral"; }
+                                            StatusBadge { icon: "dot"; label: peer.trust-label; tone: "success"; }
                                         }
                                     }
                                     PillButton {
@@ -421,6 +518,7 @@ export component MainWindow inherits Window {
                                 spacing: 8px; alignment: start;
                                 PillButton { compact: true; icon: "file"; label: root.is-compact ? "Files" : "Add files"; clicked => { root.pick-files-clicked(); } }
                                 PillButton { compact: true; icon: "folder"; label: root.is-compact ? "Folder" : "Add folder"; clicked => { root.pick-folder-clicked(); } }
+                                PillButton { compact: true; icon: "file"; label: root.is-compact ? "Text" : "Add text"; clicked => { root.add-clipboard-clicked(); } }
                                 PillButton { compact: true; variant: "ghost"; label: "Clear"; clicked => { root.clear-selection-clicked(); } }
                             }
                         }
@@ -433,11 +531,71 @@ export component MainWindow inherits Window {
                             Text { text: "Files (" + root.selected-files.length + ")"; color: Tokens.text-secondary; font-size: Tokens.font-small; font-weight: 600; }
                             ListView {
                                 vertical-stretch: 1;
-                                for f[idx] in root.selected-files: HorizontalLayout {
-                                    height: 40px; padding-left: 8px; padding-right: 4px; spacing: 8px;
-                                    Text { text: f.name; color: Tokens.text-primary; font-size: Tokens.font-small; horizontal-stretch: 1; min-width: 0px; overflow: elide; vertical-alignment: center; }
-                                    Text { text: f.meta; color: Tokens.text-muted; font-size: Tokens.font-caption; vertical-alignment: center; }
-                                    PillButton { compact: true; variant: "ghost"; icon: "close"; label: ""; min-width: 32px; clicked => { root.remove-selected-item(idx); } }
+                                for f[idx] in root.selected-files: Rectangle {
+                                    height: 40px;
+                                    HorizontalLayout {
+                                        padding-left: 8px; padding-right: 4px; spacing: 10px;
+                                        Text {
+                                            text: f.name;
+                                            color: Tokens.text-primary;
+                                            font-size: Tokens.font-small;
+                                            horizontal-stretch: 1;
+                                            min-width: 0px;
+                                            preferred-width: 0px;
+                                            overflow: elide;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            text: f.meta;
+                                            color: Tokens.text-muted;
+                                            font-size: Tokens.font-caption;
+                                            width: 76px;
+                                            horizontal-stretch: 0;
+                                            horizontal-alignment: right;
+                                            vertical-alignment: center;
+                                        }
+                                        PillButton {
+                                            compact: true;
+                                            variant: "ghost";
+                                            icon: "close";
+                                            label: "";
+                                            width: 32px;
+                                            horizontal-stretch: 0;
+                                            clicked => { root.remove-selected-item(idx); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    WarmCard {
+                        VerticalLayout {
+                            padding: 14px; spacing: 8px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1; min-width: 0px; spacing: 2px;
+                                    Text { text: "Internet transfer"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; overflow: elide; }
+                                    Text {
+                                        text: root.internet-connected
+                                            ? "Connected to " + root.internet-peer + (root.internet-path != "" ? " • " + root.internet-path : "")
+                                            : root.internet-hosting
+                                                ? "Hosting code " + root.internet-code + " — waiting for the other device"
+                                                : "Works across networks with a 4-digit code.";
+                                        color: Tokens.text-muted; font-size: Tokens.font-small; wrap: word-wrap;
+                                    }
+                                }
+                                if root.internet-connected: PillButton {
+                                    compact: true; variant: "primary"; icon: "send";
+                                    label: root.is-compact ? "Send net" : "Send over internet";
+                                    clicked => { root.send-internet-clicked(); }
+                                }
+                                if !root.internet-connected: PillButton {
+                                    compact: true; icon: "qr";
+                                    label: root.is-compact ? "Connect" : "Internet pair";
+                                    clicked => { root.active-screen = 3; }
                                 }
                             }
                         }
@@ -446,24 +604,78 @@ export component MainWindow inherits Window {
                     WarmCard {
                         VerticalLayout {
                             padding: 18px; spacing: 12px;
-                            HorizontalLayout {
+                            if !root.is-compact: HorizontalLayout {
                                 alignment: space-between;
                                 spacing: 8px;
-                                Text { text: "Recipient: " + root.selected-peer-label; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
-                                PillButton { compact: true; label: root.is-compact ? "Devices" : "Pick from Home"; clicked => { root.active-screen = 0; } }
+                                Text {
+                                    text: root.target-addr == "" ? "Recipient: Not selected" : "Recipient: " + root.selected-peer-label;
+                                    color: Tokens.text-primary;
+                                    font-size: Tokens.font-heading;
+                                    font-weight: 700;
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                                PillButton {
+                                    compact: true;
+                                    variant: "ghost";
+                                    label: root.show-manual-addr ? "Hide IP" : "Advanced";
+                                    clicked => { root.show-manual-addr = !root.show-manual-addr; }
+                                }
+                                PillButton {
+                                    compact: true;
+                                    label: "Pick device";
+                                    clicked => { root.active-screen = 0; }
+                                }
                             }
-                            HorizontalLayout {
+                            if root.is-compact: VerticalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: root.target-addr == "" ? "Recipient: Not selected" : "Recipient: " + root.selected-peer-label;
+                                    color: Tokens.text-primary;
+                                    font-size: Tokens.font-heading;
+                                    font-weight: 700;
+                                    overflow: elide;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    PillButton {
+                                        compact: true;
+                                        label: "Devices";
+                                        clicked => { root.active-screen = 0; }
+                                    }
+                                    PillButton {
+                                        compact: true;
+                                        variant: "ghost";
+                                        label: root.show-manual-addr ? "Hide IP" : "Advanced";
+                                        clicked => { root.show-manual-addr = !root.show-manual-addr; }
+                                    }
+                                }
+                            }
+                            if root.show-manual-addr: HorizontalLayout {
                                 spacing: 10px;
                                 Text { text: "IP:port"; color: Tokens.text-muted; width: root.is-compact ? 72px : 120px; vertical-alignment: center; font-size: Tokens.font-small; }
                                 LineEdit { text <=> root.target-addr; placeholder-text: "e.g. 192.168.1.25:48123"; horizontal-stretch: 1; }
                             }
-                            HorizontalLayout {
+                            if root.show-manual-addr: HorizontalLayout {
                                 spacing: 10px;
                                 Text { text: "Fingerprint"; color: Tokens.text-muted; width: root.is-compact ? 72px : 120px; vertical-alignment: center; font-size: Tokens.font-small; }
                                 LineEdit { text <=> root.target-fingerprint; placeholder-text: "Optional 64-char hex pin"; horizontal-stretch: 1; }
                             }
                             HorizontalLayout {
-                                alignment: end;
+                                alignment: space-between;
+                                spacing: 10px;
+                                Text {
+                                    text: "Duplicates: " + (root.conflict-index == 0 ? "Ask" : root.conflict-index == 1 ? "Keep Both" : root.conflict-index == 2 ? "Skip" : "Replace");
+                                    color: Tokens.text-muted;
+                                    font-size: Tokens.font-caption;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    overflow: elide;
+                                }
                                 PillButton {
                                     variant: "primary"; icon: "send"; label: "Send encrypted";
                                     clicked => { root.send-clicked(); }
@@ -605,7 +817,7 @@ export component MainWindow inherits Window {
                         WarmCard {
                             VerticalLayout {
                                 padding: 18px; spacing: 12px;
-                                Text { text: "Pair with another device"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
+                                Text { text: "Pair with another device (same Wi-Fi)"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
                                 if root.is-compact: PillButton {
                                     variant: "primary"; icon: "qr"; label: "Scan QR code";
                                     clicked => { root.scan-qr-clicked(); }
@@ -633,12 +845,96 @@ export component MainWindow inherits Window {
                                 }
                             }
                         }
+
+                        WarmCard {
+                            VerticalLayout {
+                                padding: 18px; spacing: 12px;
+                                Text { text: "Internet pair (across networks)"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
+                                Text {
+                                    text: "No same Wi-Fi needed. Connect with a separate 4-digit internet code across Windows, Android, and the website /send page. Encrypted WebRTC with a free Cloudflare relay fallback.";
+                                    color: Tokens.text-secondary; font-size: Tokens.font-small; wrap: word-wrap;
+                                }
+                                Text { text: root.internet-status; color: Tokens.accent; font-size: Tokens.font-small; wrap: word-wrap; }
+                                if root.internet-connected: VerticalLayout {
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        StatusBadge { icon: "shield"; label: "Connected via internet"; tone: "success"; }
+                                    }
+                                    Text {
+                                        text: "Peer: " + root.internet-peer + (root.internet-path != "" ? " • " + root.internet-path : "");
+                                        color: Tokens.text-secondary; font-size: Tokens.font-small; wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        PillButton { compact: true; variant: "danger"; icon: "close"; label: "Disconnect"; clicked => { root.internet-stop-clicked(); } }
+                                    }
+                                }
+                                if root.internet-hosting && !root.internet-connected: VerticalLayout {
+                                    spacing: 10px;
+                                    Rectangle {
+                                        border-radius: Tokens.r-card;
+                                        background: Tokens.accent-soft;
+                                        border-width: 1.5px;
+                                        border-color: Tokens.accent;
+                                        VerticalLayout {
+                                            padding-top: 12px; padding-bottom: 12px; padding-left: 16px; padding-right: 16px;
+                                            spacing: 4px; alignment: center;
+                                            Text { text: "INTERNET CODE • ENTER ON THE OTHER DEVICE"; color: Tokens.text-secondary; font-size: 10px; font-weight: 700; horizontal-alignment: center; }
+                                            Text { text: root.internet-code; color: Tokens.accent; font-size: root.is-compact ? 34px : 38px; font-weight: 800; letter-spacing: 10px; horizontal-alignment: center; }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 10px; alignment: start;
+                                        PillButton { compact: true; icon: "file"; label: "Copy code"; clicked => { root.internet-copy-code-clicked(); } }
+                                        PillButton { compact: true; variant: "danger"; icon: "close"; label: "Stop hosting"; clicked => { root.internet-stop-clicked(); } }
+                                    }
+                                }
+                                if !root.internet-hosting && !root.internet-connected: VerticalLayout {
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        PillButton { compact: true; variant: "primary"; icon: "qr"; label: "Host internet code"; clicked => { root.internet-host-clicked(); } }
+                                    }
+                                    Text { text: "Or enter the other device's internet code:"; color: Tokens.text-secondary; font-size: Tokens.font-small; wrap: word-wrap; }
+                                    LineEdit {
+                                        text <=> root.internet-code-input;
+                                        placeholder-text: "4-digit internet code (e.g. 4829)";
+                                    }
+                                    HorizontalLayout {
+                                        alignment: end;
+                                        PillButton {
+                                            compact: true; variant: "primary"; icon: "send"; label: "Join over internet";
+                                            clicked => { root.internet-join-clicked(root.internet-code-input); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
                 // ─── 4: Transfers (Live ProgressSnapshot) ───────────────────
                 if root.active-screen == 4: VerticalLayout {
                     vertical-stretch: 1;
+                    spacing: 12px;
+                    if root.transfers.length > 0: HorizontalLayout {
+                        alignment: space-between;
+                        spacing: 10px;
+                        Text {
+                            text: root.transfers.length + " transfer(s)";
+                            color: Tokens.text-muted;
+                            font-size: Tokens.font-small;
+                            vertical-alignment: center;
+                        }
+                        PillButton {
+                            compact: true;
+                            variant: "ghost";
+                            icon: "close";
+                            label: "Clear finished";
+                            clicked => { root.clear-finished-transfers(); }
+                        }
+                    }
                     if root.transfers.length == 0: WarmCard {
                         VerticalLayout {
                             padding: 28px; spacing: 8px; alignment: center;
@@ -654,7 +950,7 @@ export component MainWindow inherits Window {
                                 VerticalLayout {
                                     padding: 18px; spacing: 10px;
                                     HorizontalLayout {
-                                        alignment: space-between; spacing: 10px;
+                                        alignment: space-between; spacing: 8px;
                                         VerticalLayout {
                                             horizontal-stretch: 1; min-width: 0px; spacing: 2px;
                                             Text { text: tx.title; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; overflow: elide; }
@@ -665,8 +961,17 @@ export component MainWindow inherits Window {
                                             label: tx.state-label;
                                             tone: tx.state == "completed" ? "success"
                                                 : tx.state == "paused" ? "warning"
-                                                : tx.state == "cancelled" || tx.state == "error" ? "danger"
+                                                : tx.state == "cancelled" || tx.state == "error" || tx.state == "declined" || tx.state == "failed" ? "danger"
                                                 : "accent";
+                                        }
+                                        if tx.state == "completed" || tx.state == "error" || tx.state == "failed" || tx.state == "cancelled" || tx.state == "declined" || tx.state == "partly_failed": PillButton {
+                                            compact: true;
+                                            variant: "ghost";
+                                            icon: "close";
+                                            label: "";
+                                            width: 32px;
+                                            horizontal-stretch: 0;
+                                            clicked => { root.dismiss-transfer(tx.id); }
                                         }
                                     }
                                     ProgressTrack {
@@ -685,6 +990,59 @@ export component MainWindow inherits Window {
                                         spacing: 2px;
                                         Text { text: tx.files-label + " • " + tx.bytes-label; color: Tokens.text-secondary; font-size: Tokens.font-small; overflow: elide; }
                                         Text { text: tx.speed-label + " • " + tx.eta-label; color: Tokens.text-muted; font-size: Tokens.font-small; overflow: elide; }
+                                    }
+                                    if tx.files.length > 1: VerticalLayout {
+                                        spacing: 6px;
+                                        Rectangle { height: 1px; background: Tokens.border.with-alpha(0.6); }
+                                        for tf in tx.files: VerticalLayout {
+                                            spacing: 3px;
+                                            HorizontalLayout {
+                                                spacing: 8px;
+                                                Text {
+                                                    text: tf.name;
+                                                    color: tf.state == "done" ? Tokens.success
+                                                        : tf.state == "active" ? Tokens.text-primary
+                                                        : Tokens.text-muted;
+                                                    font-size: Tokens.font-caption;
+                                                    font-weight: tf.state == "active" ? 700 : 400;
+                                                    horizontal-stretch: 1;
+                                                    min-width: 0px;
+                                                    preferred-width: 0px;
+                                                    overflow: elide;
+                                                }
+                                                Text {
+                                                    text: tf.meta;
+                                                    color: tf.state == "done" ? Tokens.success
+                                                        : tf.state == "active" ? Tokens.accent
+                                                        : Tokens.text-muted;
+                                                    font-size: Tokens.font-caption;
+                                                    horizontal-stretch: 0;
+                                                }
+                                            }
+                                            ProgressTrack {
+                                                height: 4px;
+                                                progress: tf.progress;
+                                                fill-color: tf.state == "done" ? Tokens.success
+                                                    : tf.state == "skipped" ? Tokens.warning
+                                                    : Tokens.accent;
+                                            }
+                                        }
+                                    }
+                                    if tx.state == "error" || tx.state == "failed": VerticalLayout {
+                                        spacing: 8px;
+                                        Rectangle { height: 1px; background: Tokens.border; }
+                                        HorizontalLayout {
+                                            spacing: 10px; alignment: end;
+                                            PillButton { compact: true; variant: "primary"; icon: "refresh"; label: "Retry / Resume"; clicked => { root.retry-transfer(tx.id); } }
+                                        }
+                                    }
+                                    if tx.state == "completed": VerticalLayout {
+                                        spacing: 8px;
+                                        Rectangle { height: 1px; background: Tokens.border; }
+                                        HorizontalLayout {
+                                            spacing: 10px; alignment: end;
+                                            PillButton { compact: true; icon: "folder"; label: "Open folder"; clicked => { root.open-receive-folder-clicked(); } }
+                                        }
                                     }
                                     if tx.state == "transferring" || tx.state == "paused" || tx.state == "connecting": VerticalLayout {
                                         spacing: 10px;
@@ -757,6 +1115,63 @@ export component MainWindow inherits Window {
                     vertical-stretch: 1;
                     VerticalLayout {
                         spacing: 14px;
+                        if root.is-compact: Rectangle {
+                            property <color> m-vis-color: root.visibility-index == 0 ? Tokens.success
+                                : root.visibility-index == 1 ? Tokens.accent : Tokens.warning;
+                            property <color> m-vis-soft: root.visibility-index == 0 ? Tokens.success-soft
+                                : root.visibility-index == 1 ? Tokens.accent-soft : Tokens.warning-soft;
+
+                            border-radius: Tokens.r-card;
+                            background: m-vis-soft;
+                            border-width: 1px;
+                            border-color: m-vis-color.with-alpha(0.4);
+
+                            TouchArea {
+                                clicked => { root.cycle-visibility(); }
+                            }
+                            HorizontalLayout {
+                                padding: 14px;
+                                spacing: 12px;
+                                Rectangle {
+                                    width: 24px; height: 24px; border-radius: 12px;
+                                    background: m-vis-color.with-alpha(0.2);
+                                    y: (parent.height - self.height) / 2;
+                                    Rectangle {
+                                        width: 10px; height: 10px; border-radius: 5px;
+                                        background: m-vis-color;
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                    }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1; min-width: 0px; spacing: 2px;
+                                    Text {
+                                        text: root.visibility-index == 0 ? "Everyone nearby"
+                                            : root.visibility-index == 1 ? "Trusted only" : "Hidden";
+                                        color: Tokens.text-primary;
+                                        font-size: Tokens.font-body;
+                                        font-weight: 700;
+                                    }
+                                    Text {
+                                        text: root.visibility-index == 0 ? "Open on Wi-Fi • Tap to switch"
+                                            : root.visibility-index == 1 ? "Paired only • Tap to switch"
+                                            : "Invisible • Tap to switch";
+                                        color: Tokens.text-muted;
+                                        font-size: Tokens.font-caption;
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    alignment: center;
+                                    for mode-i in [0, 1, 2]: Rectangle {
+                                        width: root.visibility-index == mode-i ? 14px : 6px;
+                                        height: 6px;
+                                        border-radius: 3px;
+                                        background: root.visibility-index == mode-i ? m-vis-color : Tokens.border;
+                                    }
+                                }
+                            }
+                        }
                         if root.is-compact: WarmCard {
                             VerticalLayout {
                                 padding: 16px; spacing: 10px;
@@ -772,11 +1187,21 @@ export component MainWindow inherits Window {
                             VerticalLayout {
                                 padding: 18px; spacing: 12px;
                                 Text { text: "This device"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 700; }
-                                Text { text: "Device name: " + root.device-name; color: Tokens.text-secondary; font-size: Tokens.font-body; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: "Name"; color: Tokens.text-secondary; font-size: Tokens.font-body; vertical-alignment: center; }
+                                    LineEdit { text <=> root.device-name-draft; placeholder-text: "Device name"; horizontal-stretch: 1; min-width: 0px; }
+                                    PillButton { compact: true; variant: "primary"; label: "Save"; clicked => { root.device-name-changed(root.device-name-draft); } }
+                                }
                                 HorizontalLayout {
                                     spacing: 10px;
                                     Text { text: "Save to: " + root.dest-dir; color: Tokens.text-secondary; font-size: Tokens.font-small; horizontal-stretch: 1; min-width: 0px; vertical-alignment: center; wrap: char-wrap; }
                                     PillButton { compact: true; icon: "folder"; label: "Change"; clicked => { root.pick-dest-clicked(); } }
+                                }
+                                if root.show-battery-opt: HorizontalLayout {
+                                    spacing: 10px;
+                                    Text { text: "Background transfers"; color: Tokens.text-secondary; font-size: Tokens.font-small; horizontal-stretch: 1; min-width: 0px; vertical-alignment: center; wrap: word-wrap; }
+                                    PillButton { compact: true; icon: "shield"; label: "Allow"; clicked => { root.request-battery-opt-clicked(); } }
                                 }
                                 if !root.is-compact: HorizontalLayout {
                                     spacing: 10px;
@@ -867,9 +1292,9 @@ export component MainWindow inherits Window {
 
     // ─── Floating Toast Overlay (zero layout shift) ─────────────────────────
     if root.toast-text != "": Rectangle {
-        x: root.width - self.width - 24px;
-        y: root.is-compact ? root.height - self.height - root.safe-area-insets.bottom - 80px : root.height - self.height - 24px;
-        width: Math.min(380px, root.width - 48px);
+        x: root.is-compact ? (root.width - self.width) / 2 : 276px;
+        y: root.is-compact ? root.safe-area-insets.top + 8px : root.height - self.height - 20px;
+        width: Math.min(380px, root.is-compact ? root.width - 32px : root.width - 520px);
         height: 46px;
         border-radius: Tokens.r-pill;
         background: Tokens.surface;

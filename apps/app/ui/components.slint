@@ -16,6 +16,13 @@ export struct FileRow {
     meta: string,
 }
 
+export struct TransferFileItem {
+    name: string,
+    meta: string,
+    state: string,         // "queued" | "active" | "done" | "skipped"
+    progress: float,
+}
+
 export struct TransferItem {
     id: string,
     title: string,
@@ -32,6 +39,7 @@ export struct TransferItem {
     error-what: string,
     error-next: string,
     is-serious-error: bool,
+    files: [TransferFileItem],
 }
 
 export struct HistoryRow {
