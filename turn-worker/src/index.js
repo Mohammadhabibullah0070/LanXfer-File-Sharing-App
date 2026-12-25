@@ -8,6 +8,7 @@
 //   npx wrangler secret put TURN_KEY_API_TOKEN
 
 const ALLOWED_ORIGINS = new Set([
+  "https://bilvro.vercel.app",
   "https://lanxfer-file-sharing-app-website.vercel.app",
   "null",
 ]);
