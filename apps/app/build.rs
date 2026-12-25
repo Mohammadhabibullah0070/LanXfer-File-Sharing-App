@@ -5,9 +5,9 @@ fn main() {
     {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/lanxfer.ico");
-        res.set("ProductName", "LanXfer");
+        res.set("ProductName", "Bilvro");
         res.set("FileDescription", "Direct Encrypted LAN File Transfer");
-        res.set("LegalCopyright", "LanXfer");
+        res.set("LegalCopyright", "Bilvro");
         let _ = res.compile();
     }
 }

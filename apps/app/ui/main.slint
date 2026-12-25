@@ -18,7 +18,7 @@ import {
 export { Tokens, PeerItem, FileRow, TransferItem, TransferFileItem, HistoryRow }
 
 export component MainWindow inherits Window {
-    title: "LanXfer";
+    title: "Bilvro";
     icon: @image-url("../assets/lanxfer.png");
     min-width: 340px;
     min-height: 560px;
@@ -172,7 +172,7 @@ export component MainWindow inherits Window {
                         }
                         VerticalLayout {
                             alignment: center; spacing: 1px;
-                            Text { text: "LanXfer"; color: Tokens.text-primary; font-size: 18px; font-weight: 700; }
+                            Text { text: "Bilvro"; color: Tokens.text-primary; font-size: 18px; font-weight: 700; }
                             Text { text: "Local • Private"; color: Tokens.text-muted; font-size: 11px; }
                         }
                     }
@@ -438,7 +438,7 @@ export component MainWindow inherits Window {
                             padding: 28px; spacing: 8px; alignment: center;
                             HorizontalLayout { alignment: center; Icon { name: "refresh"; size: 28px; tint: Tokens.accent; } }
                             Text { text: "Looking for devices on your Wi-Fi…"; color: Tokens.text-primary; font-size: Tokens.font-heading; font-weight: 600; horizontal-alignment: center; }
-                            Text { text: "Make sure the other device has LanXfer open."; color: Tokens.text-muted; font-size: Tokens.font-small; horizontal-alignment: center; }
+                            Text { text: "Make sure the other device has Bilvro open."; color: Tokens.text-muted; font-size: Tokens.font-small; horizontal-alignment: center; }
                         }
                     }
 
@@ -1263,7 +1263,7 @@ export component MainWindow inherits Window {
                                     PillButton { compact: true; variant: "danger"; label: "Revoke"; clicked => { root.revoke-device-clicked(dev.id); } }
                                 }
                                 Text {
-                                    text: "LanXfer v" + root.app-version + " • Private key stored in Windows Credential Manager (DPAPI).";
+                                    text: "Bilvro v" + root.app-version + " • Private key stored in Windows Credential Manager (DPAPI).";
                                     color: Tokens.text-muted; font-size: Tokens.font-caption; wrap: word-wrap;
                                 }
                                 AboutSlint { max-height: 44px; }

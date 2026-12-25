@@ -616,7 +616,7 @@ class MainActivity : NativeActivity() {
             val nm = getSystemService(NotificationManager::class.java) ?: return
             val channel = NotificationChannel(
                 NOTIFY_CHANNEL_ID,
-                "LanXfer Alerts",
+                "Bilvro Alerts",
                 NotificationManager.IMPORTANCE_DEFAULT
             )
             nm.createNotificationChannel(channel)

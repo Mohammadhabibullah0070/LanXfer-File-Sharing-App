@@ -1,4 +1,4 @@
-# LanXfer
+# Bilvro
 
 A fast, private LAN file transfer app built in Rust and Slint. Send files and folders straight between devices on the same Wi-Fi or Ethernet network—no cloud, no accounts, no relay servers.
 

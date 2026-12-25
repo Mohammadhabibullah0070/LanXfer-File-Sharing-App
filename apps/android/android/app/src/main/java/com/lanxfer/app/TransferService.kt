@@ -18,14 +18,14 @@ class TransferService : Service() {
         ensureChannel()
         val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("LanXfer")
+                .setContentTitle("Bilvro")
                 .setContentText("Encrypted local file transfer active")
                 .setSmallIcon(android.R.drawable.stat_sys_upload)
                 .build()
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
-                .setContentTitle("LanXfer")
+                .setContentTitle("Bilvro")
                 .setContentText("Encrypted local file transfer active")
                 .setSmallIcon(android.R.drawable.stat_sys_upload)
                 .build()
@@ -39,7 +39,7 @@ class TransferService : Service() {
             val nm = getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "LanXfer Transfers",
+                "Bilvro Transfers",
                 NotificationManager.IMPORTANCE_LOW
             )
             nm?.createNotificationChannel(channel)
